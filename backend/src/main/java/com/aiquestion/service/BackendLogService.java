@@ -18,7 +18,9 @@ import org.springframework.stereotype.Service;
 /** Bounded recent application logs; never opens arbitrary files or exposes global logs. */
 @Service
 public class BackendLogService {
- public record Entry(long id,long time,String level,String logger,String traceId,String message) {}
+ public record HttpDetail(String method,String uri,String query,String requestHeaders,String requestBody,
+     int status,String responseHeaders,String responseBody,long durationMs,long responseBytes,String failure) {}
+ public record Entry(long id,long time,String level,String logger,String traceId,String message,HttpDetail http) {}
  public record Batch(String instance,long startedAt,long nextCursor,boolean hasMore,int retentionMinutes,List<Entry> entries) {}
  private record Owned(long owner,Entry entry) {}
  private final ArrayDeque<Owned> entries=new ArrayDeque<>();
@@ -26,6 +28,8 @@ public class BackendLogService {
  private final String instance=UUID.randomUUID().toString();
  private final long startedAt=System.currentTimeMillis();
  private long sequence;
+ private long retainedChars;
+ private static final long MAX_RETAINED_CHARS=8L*1024*1024;
  private AppenderBase<ILoggingEvent> appender;
  private static final Pattern SECRET=Pattern.compile("(?i)(password|passwd|secret|authorization|access.?key|token|ticket|signature|credential)");
  private static final Pattern JWT=Pattern.compile("eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+");
@@ -57,12 +61,22 @@ public class BackendLogService {
    message=text.toString();
   }
   String trace=safe(event.getMDCPropertyMap().getOrDefault("traceId",BackendLogContext.trace()));
-  entries.addLast(new Owned(owner,new Entry(++sequence,event.getTimeStamp(),event.getLevel().toString(),event.getLoggerName(),trace,safe(message))));
+  entries.addLast(new Owned(owner,new Entry(++sequence,event.getTimeStamp(),event.getLevel().toString(),event.getLoggerName(),trace,safe(message),null)));
+  retainedChars+=weight(entries.peekLast().entry);
   prune();
  }
+ public synchronized void recordHttp(String trace,HttpDetail detail) {
+  Long owner=BackendLogContext.owner();if(owner==null)return;
+  String message=detail.method()+" "+detail.uri()+" status="+detail.status()+" durationMs="+detail.durationMs();
+  entries.addLast(new Owned(owner,new Entry(++sequence,System.currentTimeMillis(),detail.status()>=500 || !detail.failure().isEmpty()?"ERROR":"INFO",
+      "com.aiquestion.http",safe(trace),message,detail)));
+  retainedChars+=weight(entries.peekLast().entry);
+  prune();
+ }
+ private static long weight(Entry entry) {return entry.message().length()+(entry.http()==null?0:entry.http().toString().length());}
  private void prune() {
   long cutoff=System.currentTimeMillis()-minutes*60000L;
-  while(!entries.isEmpty() && (entries.size()>capacity || entries.peekFirst().entry.time()<cutoff)) entries.removeFirst();
+  while(!entries.isEmpty() && (entries.size()>capacity || retainedChars>MAX_RETAINED_CHARS || entries.peekFirst().entry.time()<cutoff)) retainedChars-=weight(entries.removeFirst().entry);
  }
  public synchronized Batch read(long owner,long after,String level,String keyword,String traceId,int limit) {
   if(after<0 || limit<1 || limit>500 || level!=null && !Set.of("INFO","WARN","ERROR").contains(level)) bad();
