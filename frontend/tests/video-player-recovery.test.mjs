@@ -1,0 +1,81 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {createRequire} from 'node:module';
+import {createProgressQueue} from '../features/trainings/progress-queue.ts';
+import * as progress from '../features/trainings/video-progress.ts';
+const require=createRequire(import.meta.url);
+const ts=require('typescript');
+const code=ts.transpileModule(fs.readFileSync(new URL('../features/trainings/components/ExamTrainingVideos.tsx',import.meta.url),'utf8'),{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+
+// Exercise the actual component effects with deterministic media events and network
+// responses. No production learner records or real playback are changed.
+async function harness(options={}) {
+ let now=0,cursor=0,tree,request=0;const slots=[],effects=[],writes=[],updates=[],toasts=[];
+ class Media extends EventTarget {
+  currentTime=0;duration=100;readyState=1;paused=true;ended=false;seeking=false;playbackRate=1;
+  pause(){if(!this.paused){this.paused=true;this.dispatchEvent(new Event('pause'));}}
+  async play(){this.paused=false;this.dispatchEvent(new Event('play'));this.dispatchEvent(new Event('playing'));}
+ }
+ const media=new Media(),doc=new EventTarget(),win=new EventTarget();doc.visibilityState='visible';
+ const jsx=(type,props)=>{if(type==='VideoPlayer')props.ref.current=media;return {type,props};};
+ const react={useState(value){const i=cursor++;slots[i]??={value};return [slots[i].value,v=>{slots[i].value=typeof v==='function'?v(slots[i].value):v;}];},useRef(value){const i=cursor++;slots[i]??={current:value};return slots[i];},useEffect(fn,deps){const i=cursor++;const prev=slots[i];if(!prev||deps.some((d,j)=>d!==prev.deps[j])){effects.push(()=>{prev?.cleanup?.();slots[i]={deps,cleanup:fn()};});}}};
+ const mocks={react,'react/jsx-runtime':{jsx,jsxs:jsx},'next/navigation':{useRouter:()=>({push(){}})},'@/lib/duration':{formatDuration:String},'@/features/auth/learner-session':{confirmLearner:async()=>{}},'../progress-navigation':{registerProgressSaver:()=>()=>{},flushActiveProgress:async()=>{}},'../progress-queue':{createProgressQueue},'../video-progress':{...progress,retryVideoSave:(send,o)=>progress.retryVideoSave(send,{...o,wait:async()=>{}})},'../progress-transport':{nextProgressRequestId:()=>String(++request),saveLearningProgress:async(path,p)=>{writes.push(p);return options.send?options.send(p):{positionSeconds:p.position,completed:p.completed};}},'../video-playback':{videoPlaybackUrl:async()=>`video-${request}`},'@/lib/api/client':{apiClient:{post:async(path,body)=>{assert.deepEqual(body,{});return {token:'token',videos:[{id:1,title:'one',positionSeconds:20,completed:false}],trainings:[]};}}}};
+ const semi=new Proxy({Layout:{Content:'Content'},Typography:{Title:'Title'},Toast:{error:m=>toasts.push(m),warning:m=>toasts.push(m),info:m=>toasts.push(m)}},{get:(o,k)=>o[k]??k});
+ const module={exports:{}};
+ new Function('require','module','exports','performance','document','window',code)(id=>id==='@douyinfe/semi-ui'?semi:id==='@douyinfe/semi-icons'?new Proxy({},{get:(_,k)=>k}):mocks[id]??(()=>{throw Error(id);})(),module,module.exports,{now:()=>now},doc,win);
+ const props={examId:options.examId??'6',data:{token:'token',videos:[{id:1,title:'one',positionSeconds:10,completed:false},{id:2,title:'two',positionSeconds:0,completed:false}],trainings:[]},onProgress:v=>updates.push(v),onBack(){},onContinue(){},starting:false};
+ const settle=async()=>{for(let i=0;i<30;i++)await Promise.resolve();};
+ const render=async()=>{cursor=0;tree=module.exports.ExamTrainingVideos(props);while(effects.length)effects.shift()();await settle();};
+ const text=n=>n==null?'':Array.isArray(n)?n.map(text).join(''):typeof n==='object'?(text(n.props?.description)+text(n.props?.children)):String(n);
+ const find=(n,label)=>{if(!n||typeof n!=='object')return; if(Array.isArray(n)){for(const x of n){const r=find(x,label);if(r)return r;}}else{if(n.type==='Button'&&text(n)===label)return n;return find(n.props?.children,label);}};
+ await render();await render();await render();
+ return {media,writes,updates,toasts,doc,settle,render,time(t){now=t;},async click(label){await render();const b=find(tree,label);assert.ok(b,`button ${label}`);assert.ok(!b.props.disabled);await b.props.onClick();await settle();await render();await render();},dispose(){for(const slot of slots)slot?.cleanup?.();},text:()=>text(tree)};
+}
+
+test('actual player credits a delayed event and only completes after acknowledgement',async()=>{
+ const h=await harness();await h.media.play();await h.settle();h.time(4000);h.media.currentTime=14;h.media.dispatchEvent(new Event('timeupdate'));await h.settle();assert.equal(h.writes.at(-1).position,14);
+ h.time(90000);h.media.currentTime=100;h.media.ended=true;h.media.dispatchEvent(new Event('ended'));await h.settle();assert.equal(h.updates.at(-1).completed,true);h.dispose();
+});
+test('permanent validation error pauses, then explicit synchronization escapes old batch',async()=>{
+ let fail=false;const h=await harness({send:async p=>{if(fail)throw Object.assign(Error('invalid'),{status:400});return {positionSeconds:p.position,completed:false};}});
+ await h.media.play();await h.settle();fail=true;h.time(4000);h.media.currentTime=14;h.media.dispatchEvent(new Event('timeupdate'));await h.settle();assert.equal(h.media.paused,true);
+ fail=false;await h.click('重新同步进度');assert.equal(h.media.currentTime,20);await h.media.play();await h.settle();h.time(8000);h.media.currentTime=24;h.media.dispatchEvent(new Event('timeupdate'));await h.settle();assert.equal(h.writes.at(-1).position,24);h.dispose();
+});
+test('metadata reload restores latest confirmed position, background pause offers resume',async()=>{
+ const h=await harness({examId:'-7'});await h.media.play();await h.settle();h.time(4000);h.media.currentTime=14;h.media.dispatchEvent(new Event('timeupdate'));await h.settle();
+ h.media.currentTime=0;h.media.dispatchEvent(new Event('loadedmetadata'));assert.equal(h.media.currentTime,14);
+ h.doc.visibilityState='hidden';h.doc.dispatchEvent(new Event('visibilitychange'));await h.render();assert.equal(h.media.paused,true);assert.doesNotMatch(h.text(),/页面进入后台/);assert.equal(h.toasts.length,0);h.doc.visibilityState='visible';h.doc.dispatchEvent(new Event('visibilitychange'));assert.match(h.toasts.at(-1),/页面进入后台/);await h.click('继续播放');assert.equal(h.media.paused,false);h.dispose();
+});
+test('transient save failure recovers without pausing playback',async()=>{
+ let failures=0;const h=await harness({send:async p=>{if(p.position>10&&failures++<2)throw new TypeError('offline');return {positionSeconds:p.position,completed:false};}});
+ await h.media.play();await h.settle();h.time(4000);h.media.currentTime=14;h.media.dispatchEvent(new Event('timeupdate'));await h.settle();assert.equal(h.media.paused,false);assert.equal(h.updates.at(-1).positionSeconds,14);assert.equal(new Set(h.writes.filter(p=>p.position===14).map(p=>p.requestId)).size,1);h.dispose();
+});
+
+test('late failure from an unmounted player cannot pause the next player',async()=>{
+ let rejectSave;const h=await harness({send:p=>p.position>10?new Promise((_,reject)=>rejectSave=reject):Promise.resolve({positionSeconds:p.position,completed:false})});
+ await h.media.play();await h.settle();h.time(4000);h.media.currentTime=14;h.media.dispatchEvent(new Event('timeupdate'));await h.settle();
+ h.dispose();h.media.paused=false;rejectSave(Object.assign(Error('old failure'),{status:400}));await h.settle();assert.equal(h.media.paused,false);
+});
+test('persistent network failure pauses only after bounded retries',async()=>{
+ let attempts=0;const h=await harness({send:async p=>{if(p.position>10){attempts++;throw new TypeError('offline');}return {positionSeconds:p.position,completed:false};}});
+ await h.media.play();await h.settle();h.time(4000);h.media.currentTime=14;h.media.dispatchEvent(new Event('timeupdate'));await h.settle();assert.equal(attempts,3);assert.equal(h.media.paused,true);h.dispose();
+});
+
+test('completion stays pending until the server acknowledges it',async()=>{
+ let resolveFinish;const h=await harness({send:p=>p.completed?new Promise(resolve=>resolveFinish=resolve):Promise.resolve({positionSeconds:p.position,completed:false})});
+ await h.media.play();await h.settle();h.time(90000);h.media.currentTime=100;h.media.ended=true;h.media.dispatchEvent(new Event('ended'));await h.settle();await h.render();
+ assert.equal(h.updates.at(-1).completed,false);assert.doesNotMatch(h.text(),/正在确认本节学习完成/);assert.match(h.toasts.at(-1),/正在确认本节学习完成/);
+ resolveFinish({positionSeconds:100,completed:true});await h.settle();await h.render();assert.equal(h.updates.at(-1).completed,true);h.dispose();
+});
+test('actual seeking event blocks unseen content and completed state unlocks replay',async()=>{
+ const h=await harness();await h.media.play();await h.settle();h.time(3000);h.media.currentTime=80;h.media.seeking=true;h.media.dispatchEvent(new Event('seeking'));assert.equal(h.media.currentTime,10);h.media.seeking=false;
+ h.time(93000);h.media.currentTime=100;h.media.ended=true;h.media.dispatchEvent(new Event('ended'));await h.settle();assert.equal(h.updates.at(-1).completed,true);
+ h.media.currentTime=40;h.media.dispatchEvent(new Event('seeking'));assert.equal(h.media.currentTime,40);h.dispose();
+});
+
+test('save failure is toasted once while recovery actions stay available',async()=>{
+ let fail=false;const h=await harness({send:async p=>{if(fail)throw Object.assign(Error('invalid'),{status:400});return {positionSeconds:p.position,completed:false};}});
+ await h.media.play();await h.settle();fail=true;h.time(4000);h.media.currentTime=14;h.media.dispatchEvent(new Event('timeupdate'));await h.settle();await h.render();await h.render();
+ assert.equal(h.toasts.length,1);assert.match(h.toasts[0],/invalid/);assert.doesNotMatch(h.text(),/invalid/);assert.match(h.text(),/重新同步进度/);h.dispose();
+});
