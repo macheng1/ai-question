@@ -1,3 +1,4 @@
+import { createTraceId } from "../../lib/api/trace.ts";
 import type { ExamPaper } from "./types";
 
 type ApiQuestion = Omit<
@@ -32,8 +33,8 @@ export async function loadExamPaper(
       : (process.env.NEXT_PUBLIC_API_BASE_URL ?? "/api");
     const response = await fetch(
       `${baseURL}/public/exams/${id}${params.toString() ? `?${params}` : ""}`,
-      { cache: "no-store", headers: typeof window !== "undefined" && window.localStorage.getItem("aiquestion_learner_access_token")
-        ? { Authorization: `Bearer ${window.localStorage.getItem("aiquestion_learner_access_token")}` } : {} },
+      { cache: "no-store", headers: { "X-Trace-Id": createTraceId(), ...(typeof window !== "undefined" && window.localStorage.getItem("aiquestion_learner_access_token")
+        ? { Authorization: `Bearer ${window.localStorage.getItem("aiquestion_learner_access_token")}` } : {}) } },
     );
     const envelope = (await response.json()) as ApiEnvelope<ApiPaper>;
     if (!response.ok || !envelope.success || !envelope.data) {

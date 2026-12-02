@@ -63,6 +63,8 @@ public class VideoPlaybackController {
     public ResponseEntity<Resource> content(@PathVariable long video, @RequestParam String ticket, HttpServletRequest request) {
         var grant = tickets.verify(video, ticket);
         request.setAttribute("videoPlaybackSource", grant.source());
-        return storage.content(trainings.video(grant.training(), video));
+        var row = trainings.video(grant.training(), video);
+        if (row.get("log_owner_id") instanceof Number owner) com.aiquestion.common.BackendLogContext.bind(owner.longValue());
+        return storage.content(row);
     }
 }

@@ -101,7 +101,7 @@
     INSERT INTO training_video_progress(video_id,user_id,position_seconds,completed) VALUES(#{videoId},#{userId},#{position},#{completed}) ON DUPLICATE KEY UPDATE position_seconds=VALUES(position_seconds),completed=completed OR VALUES(completed)
   </insert>
   <select id="findVideo" resultType="java.util.LinkedHashMap">
-    SELECT * FROM training_video WHERE training_id=#{trainingId} AND id=#{videoId}
+    SELECT v.*, t.created_by AS log_owner_id FROM training_video v JOIN training t ON t.id=v.training_id WHERE v.training_id=#{trainingId} AND v.id=#{videoId}
   </select>
   <select id="countSessionsBeforeAddingVideo" resultType="java.lang.Integer">
     SELECT COUNT(*) FROM candidate_learning_session s JOIN training t ON (t.assessment_id=s.task_id OR t.id=s.training_id) WHERE t.id=#{trainingId} AND (s.training_id=t.id OR EXISTS (SELECT 1 FROM training_audience r WHERE r.training_id=t.id AND r.employee_id=s.employee_id))

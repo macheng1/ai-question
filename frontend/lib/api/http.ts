@@ -1,6 +1,7 @@
 "use client";
 
 import axios, { type AxiosInstance, type AxiosRequestConfig, type AxiosResponse } from "axios";
+import { ensureRequestTrace } from "./trace";
 import { ApiError, normalizeApiError } from "./error";
 import type { ApiResponse, DownloadOptions, UploadOptions } from "./types";
 
@@ -36,7 +37,7 @@ class HttpClient {
   readonly instance: AxiosInstance;
   constructor() {
     this.instance = axios.create({ baseURL, timeout: 30_000 });
-    this.instance.interceptors.request.use(config => { const token = getToken(config.url); if (token) config.headers.Authorization = `Bearer ${token}`; config.headers["X-Client"] = "aiquestion-web"; return config; });
+    this.instance.interceptors.request.use(config => { const token = getToken(config.url); if (token) config.headers.Authorization = `Bearer ${token}`; config.headers["X-Client"] = "aiquestion-web"; ensureRequestTrace(config.headers); return config; });
     this.instance.interceptors.response.use(response => {
       const body = response.data as ApiResponse<unknown>;
       if (body && typeof body === "object" && "success" in body) { if (!body.success) throw new ApiError(body.message, { status: response.status, traceId: body.traceId }); response.data = body.data; }

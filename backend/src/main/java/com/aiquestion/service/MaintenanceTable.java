@@ -1,0 +1,42 @@
+package com.aiquestion.service;
+
+public enum MaintenanceTable {
+  ASSESSMENT_TASK("考试"),
+  TRAINING("培训"),
+  ORGANIZATION_DEPARTMENT("部门"),
+  ORGANIZATION_EMPLOYEE("学员"),
+  CANDIDATE_LEARNING_SESSION("学习会话"),
+  ASSESSMENT_PARTICIPANT("考试人员"),
+  ASSESSMENT_ATTEMPT("考试答卷"),
+  ASSESSMENT_ANSWER("答题记录"),
+  ASSESSMENT_ATTEMPT_QUESTION("答卷题目"),
+  CANDIDATE_VIDEO_PROGRESS("视频学习进度"),
+  CANDIDATE_MATERIAL_PROGRESS("材料学习进度"),
+  TRAINING_VIDEO_PROGRESS("历史视频进度"),
+  TRAINING_SURVEY_RESPONSE("培训反馈"),
+  TRAINING_REMINDER_DELIVERY("提醒记录"),
+  TRAINING_AUDIENCE("培训名单"),
+  ASSESSMENT_ROSTER("考试名单"),
+  ASSESSMENT_CANDIDATE_GUARD("考试会话锁"),
+  TRAINING_SCOPE_TARGET("培训范围"),
+  ASSESSMENT_SCOPE_TARGET("考试范围"),
+  LEARNER_PAPER_BINDING("试卷分配历史（移除所选关联）"),
+  LEARNING_CLOCK("学习计时状态"),
+  ORGANIZATION_EXTERNAL_IDENTITY("外部同步关联"),
+  TRAINING_MATERIAL_PAGE("材料页面"),
+  TRAINING_MATERIAL("培训材料"),
+  TRAINING_VIDEO("培训视频"),
+  TEST_PAPER_QUESTION("试卷题目"),
+  TEST_PAPER_RANDOM_BANK("随机组卷规则"),
+  TEST_PAPER("试卷"),
+  QUESTION_OPTION("题目选项"),
+  QUESTION_ITEM("题目"),
+  USER_QUESTION_BANK_FAVORITE("题库收藏"),
+  QUESTION_BANK("题库"),
+  QUESTION_BANK_CATEGORY("题库分类"),
+  TRAINING_VIDEO_UPLOAD("视频上传记录"),
+  TRAINING_MATERIAL_UPLOAD("材料上传记录"),
+  FILE_OBJECT("附件记录");
+  public final String label;
+  MaintenanceTable(String label) { this.label = label; }
+}

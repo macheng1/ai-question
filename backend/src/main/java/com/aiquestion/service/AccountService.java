@@ -57,11 +57,13 @@ public class AccountService {
         try {
             if (subject.startsWith("employee:")) {
                 var profile = employee(Long.parseLong(subject.substring(9)));
+                com.aiquestion.common.BackendLogContext.bind(profile.enterpriseId());
                 return new AccountIdentity(profile.userId(), AccountType.EMPLOYEE, profile.enterpriseId());
             }
             long id = Long.parseLong(subject);
             if (com.aiquestion.repository.RepositoryRows.one(persistence.countActiveAdministrator(id)) != 1)
                 throw new BusinessException(ErrorCode.UNAUTHORIZED);
+            com.aiquestion.common.BackendLogContext.bind(id);
             return new AccountIdentity(id, AccountType.ADMIN, id);
         } catch (NumberFormatException error) {
             throw new BusinessException(ErrorCode.INVALID_TOKEN);

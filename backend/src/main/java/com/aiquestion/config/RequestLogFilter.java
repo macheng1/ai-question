@@ -34,6 +34,7 @@ public class RequestLogFilter extends OncePerRequestFilter {
   protected void doFilterInternal(
       HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
       throws ServletException, IOException {
+    com.aiquestion.common.BackendLogContext.begin(request.getRequestURI());
     long start = System.nanoTime();
     Exception failure = null;
     try {
@@ -42,7 +43,9 @@ public class RequestLogFilter extends OncePerRequestFilter {
       failure = ex;
       throw ex;
     } finally {
+     try {
       String traceId = response.getHeader(traceHeader);
+      com.aiquestion.common.BackendLogContext.trace(traceId);
       String uri = MATRIX_PARAMETERS.matcher(request.getRequestURI()).replaceAll("");
       var video = VIDEO_CONTENT.matcher(uri);
       String error = failure == null ? "-" : failure.getClass().getSimpleName();
@@ -61,6 +64,7 @@ public class RequestLogFilter extends OncePerRequestFilter {
             response.getStatus(), VideoLog.elapsedMs(start), traceId, request.getRemoteAddr());
         if (failure != null) log.error("request failed traceId={}", traceId, failure);
       }
+     } finally { com.aiquestion.common.BackendLogContext.clear(); }
     }
   }
 

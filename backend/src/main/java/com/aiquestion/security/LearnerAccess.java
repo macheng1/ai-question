@@ -34,6 +34,7 @@ public class LearnerAccess implements HandlerInterceptor {
     var employee = media
         ? identities.learningOwner(request.getParameter("token"))
         : accounts.employee(accounts.requireEmployee(request.getHeader("Authorization")).accountId());
+    com.aiquestion.common.BackendLogContext.bind(employee.enterpriseId());
     request.setAttribute(PROFILE, employee);
     Object variables = request.getAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE);
     String attempt = request.getParameter("attemptId");
