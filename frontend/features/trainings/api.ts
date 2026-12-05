@@ -23,6 +23,7 @@ export type TrainingExam = {
   shuffleQuestions: boolean; shuffleOptions: boolean; showResultImmediately: boolean;
 };
 export type Training = {
+  publicationStatus?: "DRAFT" | "PUBLISHED";
   exam?: TrainingExam;
   examStatus?: string | null;
   examEndAt?: string | null;

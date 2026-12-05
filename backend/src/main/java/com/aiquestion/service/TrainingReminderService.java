@@ -53,6 +53,7 @@ public class TrainingReminderService {
     }
 
     public Preview preview(long id, long owner) {
+        trainings.requirePublished(id, owner);
         trainings.get(id, owner);
         var course = com.aiquestion.repository.RepositoryRows.one(persistence.findTrainingDeadline(id));
         var completed = logs.completedParticipants(id, owner);

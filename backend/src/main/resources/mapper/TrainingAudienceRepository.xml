@@ -66,6 +66,6 @@
     SELECT COUNT(*) FROM training WHERE id=#{trainingId} AND assessment_id IS NOT NULL
   </select>
   <select id="findTrainingIdsForEntry" resultType="java.lang.Long">
-    SELECT id FROM training WHERE <choose><when test="examTask">assessment_id=#{entryId}</when><otherwise>id=#{entryId}</otherwise></choose>
+    SELECT id FROM training WHERE publication_status='PUBLISHED' AND <choose><when test="examTask">assessment_id=#{entryId}</when><otherwise>id=#{entryId}</otherwise></choose>
   </select>
 </mapper>

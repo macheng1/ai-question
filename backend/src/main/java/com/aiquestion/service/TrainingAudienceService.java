@@ -45,7 +45,7 @@ public class TrainingAudienceService {
         requireOwner(id, user);
         var course = com.aiquestion.repository.RepositoryRows.one(persistence.lockTraining(id));
         var endAt = com.aiquestion.repository.RepositoryRows.localDateTime(course.get("end_at"));
-        if (!"REQUIRED".equals(course.get("requirement_type"))
+        if ("DRAFT".equals(course.get("publication_status")) || !"REQUIRED".equals(course.get("requirement_type"))
                 || (endAt != null && !endAt.isAfter(com.aiquestion.common.BusinessTime.now()))) return;
         var scope = get(id, user);
         if (!Set.of("ALL", "DEPARTMENT").contains(scope.type())) return;

@@ -47,6 +47,7 @@ public class TrainingCopyService {
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> copy(long sourceId, long userId) {
         eligibility.lockAllocationOwner(userId);
+        trainings.requirePublished(sourceId, userId);
         var source = trainings.get(sourceId, userId);
         Long originalExam = source.get("assessmentId") instanceof Number id ? id.longValue() : null;
         // 与培训编辑保持相同锁顺序：先考试，后培训。
@@ -88,6 +89,7 @@ public class TrainingCopyService {
         if (request == null || request.sourceVersion() == null || request.training() == null)
             throw new BusinessException(ErrorCode.BAD_REQUEST, "请在复制表单确认培训配置后保存");
         eligibility.lockAllocationOwner(userId);
+        trainings.requirePublished(sourceId, userId);
         var source = trainings.get(sourceId, userId);
         var tasks = new java.util.TreeSet<Long>();
         if (source.get("assessmentId") instanceof Number exam) tasks.add(exam.longValue());

@@ -80,6 +80,16 @@ public class TrainingController {
         return service.get(id, auth);
     }
 
+    @PostMapping(value = "/management/trainings/drafts", consumes = "multipart/form-data")
+    public ApiResponse<?> draft(@RequestPart("training") TrainingService.SaveTraining command,
+        @RequestPart("requestId") String requestId,
+        @RequestPart(value = "videos", required = false) List<org.springframework.web.multipart.MultipartFile> videos,
+        @RequestPart(value = "materials", required = false) List<org.springframework.web.multipart.MultipartFile> materials,
+        @RequestPart(value = "materialTimings", required = false) List<List<com.aiquestion.service.TrainingMaterialService.PageTime>> timings,
+        @RequestHeader(value = "Authorization", required = false) String auth) throws java.io.IOException {
+        return service.createDraft(command, requestId, videos, materials, timings, auth);
+    }
+
     @PostMapping("/management/trainings")
     public ApiResponse<?> create(@RequestBody TrainingService.SaveTraining command, @RequestHeader(value = "Authorization", required = false) String auth) {
         return service.create(command, auth);

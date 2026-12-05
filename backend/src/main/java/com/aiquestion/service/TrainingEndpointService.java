@@ -139,6 +139,25 @@ public class TrainingEndpointService {
         return ApiResponse.ok(service.get(id, uid));
     }
 
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class, isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public ApiResponse<?> createDraft(TrainingService.SaveTraining command, String requestId,
+        List<org.springframework.web.multipart.MultipartFile> videos,
+        List<org.springframework.web.multipart.MultipartFile> documents,
+        List<List<TrainingMaterialService.PageTime>> timings, String auth) throws java.io.IOException {
+        long uid = user(auth);
+        var saved = service.saveDraft(command, uid, requestId);
+        if (Boolean.TRUE.equals(saved.get("draftReplayed"))) return ApiResponse.ok(saved);
+        long id = ((Number) saved.get("id")).longValue();
+        if (timings != null && timings.size() != (documents == null ? 0 : documents.size()))
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "材料与阅读时长配置不匹配");
+        if (videos != null) for (var video : videos) upload(id, video, auth);
+        if (documents != null) for (int i = 0; i < documents.size(); i++) {
+            long material = materials.upload(id, uid, documents.get(i));
+            if (timings != null && timings.get(i) != null) materials.timings(id, material, uid, timings.get(i));
+        }
+        return ApiResponse.ok(service.get(id, uid));
+    }
+
     public ApiResponse<?> update(long id, TrainingService.SaveTraining command, String auth) {
         command.requireSchedule();
         return ApiResponse.ok(service.save(id, command, user(auth)));
@@ -152,8 +171,11 @@ public class TrainingEndpointService {
         return ApiResponse.ok(service.endExam(id, user(auth)));
     }
 
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class, isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public ApiResponse<?> delete(long id, String auth) {
         long uid = user(auth);
+        service.validateDeletion(id, uid);
+        for (var material : materials.list(id)) materials.delete(id, ((Number) material.get("id")).longValue(), uid);
         service.delete(id, uid);
         return ApiResponse.ok(null);
     }

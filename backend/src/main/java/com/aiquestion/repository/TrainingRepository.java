@@ -9,6 +9,9 @@ import org.apache.ibatis.annotations.Param;
 @Mapper
 public interface TrainingRepository {
   List<String> findOwnSurveyAnswers(@Param("trainingId") long trainingId, @Param("accountId") long accountId, @Param("employeeIdentity") boolean employeeIdentity);
+  List<Long> findDraftByRequest(@Param("ownerId") Long ownerId, @Param("requestKey") String requestKey);
+  int markDraft(@Param("trainingId") Long trainingId, @Param("draftJson") String draftJson, @Param("requestKey") String requestKey);
+  int publishDraft(@Param("trainingId") Long trainingId);
   List<Integer> countTrainingAttempts(@Param("trainingId") Long trainingId);
   int bumpVersion(@Param("trainingId") Long trainingId);
   List<Integer> countOtherTrainingReferences(@Param("assessmentId") Long assessmentId, @Param("trainingId") Long trainingId);
@@ -46,6 +49,10 @@ public interface TrainingRepository {
   List<Integer> countParticipantsBeforeDelete(@Param("trainingId") Long trainingId);
   List<Integer> countSessionsBeforeDelete(@Param("trainingId") Long trainingId);
   List<Integer> countMaterials(@Param("trainingId") Long trainingId);
+  List<Map<String,Object>> findDeletionBindings(@Param("trainingId") Long trainingId, @Param("ownerId") Long ownerId);
+  int updateDeletionBinding(@Param("ownerId") Long ownerId, @Param("employeeId") Long employeeId, @Param("paperId") Long paperId, @Param("ids") String ids, @Param("conflict") boolean conflict);
+  int deleteEmptyBinding(@Param("ownerId") Long ownerId, @Param("employeeId") Long employeeId, @Param("paperId") Long paperId);
+  int deleteUnusedManagedExam(@Param("assessmentId") Long assessmentId, @Param("ownerId") Long ownerId);
   int deleteTraining(@Param("trainingId") Long trainingId);
   List<Integer> countAssessmentReferences(@Param("assessmentId") Long assessmentId);
   List<Integer> countCopiedExamParticipants(@Param("assessmentId") Long assessmentId);

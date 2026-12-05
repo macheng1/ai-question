@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.aiquestion.repository.DashboardRepository">
-  <sql id="conditions"> WHERE t.created_by=#{owner}
+  <sql id="conditions"> WHERE t.publication_status='PUBLISHED' AND t.created_by=#{owner}
     <if test="filters.containsKey('start')">AND COALESCE(t.start_at,t.created_at)&gt;=#{filters.start}</if>
     <if test="filters.containsKey('end')">AND COALESCE(t.start_at,t.created_at)&lt;#{filters.end}</if>
     <if test="filters.containsKey('trainingId')">AND t.id=#{filters.trainingId}</if>
@@ -18,11 +18,11 @@
     <include refid="conditions"/> ORDER BY t.id DESC
   </select>
   <select id="trainingOptions" resultType="java.util.LinkedHashMap">
-    SELECT id,name FROM training WHERE created_by=#{owner} ORDER BY id DESC
+    SELECT id,name FROM training WHERE publication_status='PUBLISHED' AND created_by=#{owner} ORDER BY id DESC
   </select>
   <select id="departmentOptions" resultType="java.util.LinkedHashMap">
     SELECT DISTINCT a.department_id id,a.department_name name FROM training_audience a
-    JOIN training t ON t.id=a.training_id WHERE t.created_by=#{owner} ORDER BY a.department_name
+    JOIN training t ON t.id=a.training_id WHERE t.publication_status='PUBLISHED' AND t.created_by=#{owner} ORDER BY a.department_name
   </select>
   <select id="learnerOptions" resultType="java.util.LinkedHashMap">
     SELECT e.id,e.name,e.phone,d.name departmentName FROM organization_employee e

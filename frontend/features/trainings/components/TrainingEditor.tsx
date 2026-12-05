@@ -1,4 +1,5 @@
 "use client";
+import { createTraceId } from "@/lib/api/trace";
 import { forgetExpiredUploads, prepareDraftVideo } from "../video-upload";
 import { Typography, Space, Steps } from "@douyinfe/semi-ui";
 import { Card } from "@douyinfe/semi-ui";
@@ -93,6 +94,8 @@ export function TrainingEditor({ id, copyFrom, initialPaperId }: { id?: string; 
   const savedScope = useRef("");
   const sourceVersion = useRef(0);
   const savingRef = useRef(false);
+  const draftRequestId = useRef<string | null>(null);
+  const savingDraft = useRef(false);
   const [adding, setAdding] = useState<SurveyQuestion["type"] | null>(null);
   const addingRef = useRef(false);
   const [dirty, setDirty] = useState(false);
@@ -113,7 +116,7 @@ export function TrainingEditor({ id, copyFrom, initialPaperId }: { id?: string; 
               startAt: null, endAt: null, audience: { type: "", ids: [] },
               examLocked: false, assessmentId: null, exam: saved.exam ? { ...saved.exam, startAt: null, endAt: null } : { ...emptyTrainingExam }, purpose: "STANDALONE",
               responseCount: 0, learningLocked: false, submitted: false, version: 1 });
-          } else { setOriginalAudience(saved.audience); setSavedEndAt(saved.endAt || null); setSavedStartAt(saved.startAt || null); savedScope.current = scopeKey(saved); setTraining(saved); }
+          } else { setOriginalAudience(saved.audience); setSavedEndAt(saved.endAt || null); setSavedStartAt(saved.startAt || null); savedScope.current = saved.publicationStatus === "DRAFT" ? "" : scopeKey(saved); setTraining(saved); if (saved.publicationStatus === "DRAFT") { setSavedStartAt(null); setSavedEndAt(null); } }
         })
         .catch((e) => { if (active) setError(e.message); })
         .finally(() => { if (active) setLoading(false); });
@@ -265,18 +268,22 @@ export function TrainingEditor({ id, copyFrom, initialPaperId }: { id?: string; 
     setDraftMaterials(items);
     setDirty(true);
   };
-  const save = async (retryFailed = false) => {
+  const save = async (retryFailed = false, asDraft = false) => {
     if (addingRef.current || savingRef.current || busy || loading || error) return;
-    if (!validateTraining()) return;
+    if (asDraft && (id || copyFrom)) return;
+    if (asDraft && (!training.name.trim() || materialsBusy)) {
+      Toast.error(materialsBusy ? "请等待材料上传完成" : "请输入培训名称"); return;
+    }
+    if (!asDraft && !validateTraining()) return;
     const examError = validateTrainingExam(training.exam ? { ...training.exam, startAt: training.startAt ?? null, endAt: training.endAt ?? null } : undefined);
-    if (examError) { Toast.error(examError); setStep(1); return; }
-    if (training.surveyEnabled && !training.questions.length) {
+    if (!asDraft && examError) { Toast.error(examError); setStep(1); return; }
+    if (!asDraft && training.surveyEnabled && !training.questions.length) {
       Toast.error("请至少添加一道评估题目");
       setStep(2);
       return;
     }
     if (
-      training.surveyEnabled && training.questions.some(
+      !asDraft && training.surveyEnabled && training.questions.some(
         (q) =>
           !q.title.trim() ||
           (q.type === "SINGLE" &&
@@ -290,11 +297,12 @@ export function TrainingEditor({ id, copyFrom, initialPaperId }: { id?: string; 
       setStep(2);
       return;
     }
-    if (!training.id && draftMaterials.some(item => item.kind === "materials" && !item.pages)) {
+    if (!asDraft && !training.id && draftMaterials.some(item => item.kind === "materials" && !item.pages)) {
       Toast.error("请先设置材料阅读时长"); setStep(0); return;
     }
     const newVideos = draftMaterials.filter(item => item.kind === "videos" && !item.sourceId);
     savingRef.current = true;
+    savingDraft.current = asDraft;
     const attempt = Symbol();
     saveAttempt.current = attempt;
     setSaveError("");
@@ -316,14 +324,18 @@ export function TrainingEditor({ id, copyFrom, initialPaperId }: { id?: string; 
       setSubmitting(true);
       const payload = { ...training, exam: training.exam ? { ...training.exam, startAt: training.startAt ?? null, endAt: training.endAt ?? null } : undefined };
       let prepared: Training | undefined;
-      if (!training.id && !copyFrom && draftMaterials.length) {
+      if (!training.id && !copyFrom && (draftMaterials.length || asDraft)) {
         const data = new FormData();
         data.append("training", new Blob([JSON.stringify(payload)], { type: "application/json" }));
         for (const item of draftMaterials) {
           data.append(item.kind, item.kind === "videos" ? descriptors.get(item.file)! : item.descriptor ?? item.file);
         }
         data.append("materialTimings", new Blob([JSON.stringify(draftMaterials.filter(item => item.kind === "materials").map(item => item.pages))], { type: "application/json" }));
-        prepared = await apiClient.post<Training>("/management/trainings/with-materials", data, { timeout: 0 });
+        if (asDraft) {
+          draftRequestId.current ??= createTraceId();
+          data.append("requestId", draftRequestId.current);
+        }
+        prepared = await apiClient.post<Training>(asDraft ? "/management/trainings/drafts" : "/management/trainings/with-materials", data, { timeout: 0 });
       }
       if (copyFrom && !training.id) {
         const data = new FormData();
@@ -346,7 +358,7 @@ export function TrainingEditor({ id, copyFrom, initialPaperId }: { id?: string; 
       uploads.current.clear();
       setUploadRows([]);
       setShowUploadDialog(false);
-      Toast.success(copyFrom && !training.id ? "培训复制成功" : "培训已保存");
+      Toast.success(asDraft ? "草稿已保存" : copyFrom && !training.id ? "培训复制成功" : "培训已保存");
       router.replace("/profile/trainings");
     } catch (e) {
       if (saveAttempt.current !== attempt) return;
@@ -694,6 +706,7 @@ export function TrainingEditor({ id, copyFrom, initialPaperId }: { id?: string; 
           <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
             <span className="text-sm text-slate-500">第 {step + 1} 步，共 3 步</span>
             <Space wrap>
+              {!id && !copyFrom && <Button disabled={busy || !!adding || materialsBusy} onClick={() => void save(false, true)}>保存草稿</Button>}
               {step > 0 && <Button disabled={busy || !!adding} onClick={() => goToStep(step - 1)}>上一步</Button>}
               {step < 2 ? (
                 <Button theme="solid" disabled={busy || !!adding} onClick={() => goToStep(step + 1)}>下一步</Button>
@@ -716,7 +729,7 @@ export function TrainingEditor({ id, copyFrom, initialPaperId }: { id?: string; 
           setShowUploadDialog(false);
           setSaveError("");
         }}
-        onRetry={() => void save(true)} />}
+        onRetry={() => void save(true, savingDraft.current)} />}
       <Modal
         bodyStyle={{ maxHeight: "calc(100vh - 180px)", overflowY: "auto", overflowX: "hidden", paddingRight: 16, paddingBottom: 24 }}
         title="满意度评估预览"

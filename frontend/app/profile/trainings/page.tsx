@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import "@douyinfe/semi-ui/react19-adapter";
 import { Button, Input, Modal, Toast, Table, Select, Tag, Dropdown, Tooltip } from "@douyinfe/semi-ui";
-import { trainingCategories, getTrainings, endTraining, type Training } from "@/features/trainings/api";
+import { trainingCategories, getTrainings, endTraining, deleteTraining, type Training } from "@/features/trainings/api";
 import { ProfileShell } from "@/components/layout/ProfileShell";
 import { TrainingReminderModal } from "@/features/trainings/components/TrainingReminderModal";
 export default function TrainingsPage() {
@@ -78,6 +78,12 @@ export default function TrainingsPage() {
   const [error, setError] = useState("");
   const load = () => { setLoading(true); setError(""); getTrainings().then(setItems).catch(e => setError(e.message)).finally(() => setLoading(false)); };
   useEffect(() => { load(); }, []);
+  const remove = (item: Training) => Modal.confirm({
+    title: "确认删除培训？", content: `确定删除“${item.name}”吗？删除后无法恢复。`,
+    okText: "确认删除", cancelText: "取消", okButtonProps: { type: "danger" },
+    onOk: async () => { try { await deleteTraining(item.id); Toast.success("培训已删除"); load(); }
+      catch (e) { Toast.error(e instanceof Error ? e.message : "删除失败"); throw e; } },
+  });
   const stopTraining = (item: Training) => Modal.confirm({
     title: item.assessmentId ? "结束培训和考试" : "结束培训",
     content: item.assessmentId
@@ -93,7 +99,8 @@ export default function TrainingsPage() {
   <Card bodyStyle={{ padding: 0 }} className="!my-5"><div className="grid gap-4 p-5 sm:grid-cols-2 xl:grid-cols-[200px_200px_minmax(0,1fr)]"><Select aria-label="分类筛选" placeholder="全部分类" showClear value={category} optionList={trainingCategories} onChange={v => { setCategory(v ? String(v) : undefined); setPage(1); }} /><Select aria-label="学习要求筛选" placeholder="全部学习要求" showClear value={requirement} optionList={[{value:"REQUIRED",label:"必修"},{value:"ELECTIVE",label:"选修"}]} onChange={v => { setRequirement(v ? String(v) : undefined); setPage(1); }} /><Input placeholder="搜索培训名称" value={keyword} onChange={value => { setKeyword(value); setPage(1); }} /></div></Card>
   {loading ? <p>加载中…</p> : error ? <div role="alert">{error}<Button onClick={load}>重试</Button></div> : !visible.length ? <Card bodyStyle={{ padding: 0 }} className="text-slate-500"><div className="p-12 text-center">{items.length ? "没有匹配的培训" : "还没有培训，点击右上角新建"}</div></Card> : <Card bodyStyle={{ padding: 0 }} className="overflow-x-auto"><Table<Training> rowKey="id" dataSource={pageItems} pagination={{ total: visible.length, style: { padding: "16px 20px", margin: 0, boxSizing: "border-box" }, currentPage, pageSize, showTotal: !compact, showSizeChanger: !compact, pageSizeOpts: [10, 20, 50], onPageChange: setPage, onPageSizeChange: size => { setPageSize(size); setPage(1); } }} scroll={{ x: 1200 }} columns={[
     { title: "培训名称", dataIndex: "name", width: 260, render: value => <span className="break-words">{value}</span> },
-    { title: <span className="inline-flex items-center gap-1">培训状态<Tooltip trigger="click" position="bottomLeft" content={<div className="max-w-[320px] text-sm leading-6"><strong>培训状态说明</strong><ul className="mt-2 list-disc space-y-1 pl-4"><li>未开始：还没到开始时间，暂不能学习。</li><li>进行中：已开始，可以参加学习。</li><li>已结束：培训已结束。</li></ul></div>}><Button aria-label="培训状态说明" theme="borderless" type="tertiary" size="small" icon={<IconHelpCircleStroked />} /></Tooltip></span>, width: 150, className: "whitespace-nowrap", render: (_, item) => {
+    { title: <span className="inline-flex items-center gap-1">培训状态<Tooltip trigger="click" position="bottomLeft" content={<div className="max-w-[320px] text-sm leading-6"><strong>培训状态说明</strong><ul className="mt-2 list-disc space-y-1 pl-4"><li>草稿：尚未正式保存，不分配学习任务。</li><li>未开始：还没到开始时间，暂不能学习。</li><li>进行中：已开始，可以参加学习。</li><li>已结束：培训已结束。</li></ul></div>}><Button aria-label="培训状态说明" theme="borderless" type="tertiary" size="small" icon={<IconHelpCircleStroked />} /></Tooltip></span>, width: 150, className: "whitespace-nowrap", render: (_, item) => {
+      if (item.publicationStatus === "DRAFT") return <Tag color="grey">草稿</Tag>;
       if (item.endAt && now >= new Date(item.endAt).getTime()) return <Tag color="blue">已结束</Tag>;
       if (item.startAt && now < new Date(item.startAt).getTime()) return <Tag color="orange">未开始</Tag>;
       if (item.startAt || item.endAt) return <Tag color="green">进行中</Tag>;
@@ -106,6 +113,7 @@ export default function TrainingsPage() {
     { title: "反馈", width: 80, className: "whitespace-nowrap", dataIndex: "responseCount" },
     { title: "操作", width: 320, fixed: compact ? undefined : "right", className: "whitespace-nowrap", render: (_, item) => <div className="flex items-center gap-2 whitespace-nowrap">
       <Button theme="borderless" size="large" onClick={() => router.push(`/profile/trainings/${item.id}/edit`)}>编辑</Button>
+      {item.publicationStatus === "DRAFT" ? <Button theme="borderless" type="danger" size="large" onClick={() => remove(item)}>删除</Button> : <>
       <Button theme="borderless" size="large" onClick={() => { setQrFailed(false); setEntry(item); }}>培训入口</Button>
       <Dropdown trigger="click" position="bottomRight" visible={openMenu === item.id} onVisibleChange={visible => setOpenMenu(visible ? item.id : null)} render={<Dropdown.Menu>
         <Dropdown.Item onClick={() => { setOpenMenu(null); router.push(`/profile/trainings/${item.id}/copy`); }}>复制</Dropdown.Item>
@@ -117,7 +125,8 @@ export default function TrainingsPage() {
           <Dropdown.Item onClick={() => { setOpenMenu(null); setReminder(item); }}>一键提醒</Dropdown.Item>
         )}
         <Dropdown.Item onClick={() => router.push(`/profile/trainings/${item.id}/responses`)}>查看反馈</Dropdown.Item>
-      </Dropdown.Menu>}><Button theme="borderless" size="large" icon={<IconChevronDown />} iconPosition="right">更多</Button></Dropdown>
+        {item.startAt && now < Date.parse(item.startAt) && <Dropdown.Item type="danger" onClick={() => { setOpenMenu(null); remove(item); }}>删除</Dropdown.Item>}
+      </Dropdown.Menu>}><Button theme="borderless" size="large" icon={<IconChevronDown />} iconPosition="right">更多</Button></Dropdown></>}
     </div> }
   ]} /></Card>}
   <Modal visible={!!entry} title="培训入口" width="min(480px, calc(100vw - 24px))" onCancel={() => setEntry(null)} bodyStyle={{ maxHeight: "calc(100dvh - 240px)", overflowY: "auto" }} footer={<div className="flex flex-wrap justify-end gap-2">

@@ -90,6 +90,34 @@ public class TrainingService {
         return com.aiquestion.repository.RepositoryRows.one(persistence.countSurveyResponses(id));
     }
 
+    private boolean draft(Map<String, Object> row) { return "DRAFT".equals(row.get("publication_status")); }
+
+    public void requirePublished(long id, long user) {
+        var current = row(id, false);
+        owner(current, user);
+        if (draft(current)) throw new BusinessException(ErrorCode.BAD_REQUEST, "培训为草稿，请先编辑并保存培训");
+    }
+
+    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public Map<String, Object> saveDraft(SaveTraining command, long user, String requestKey) {
+        if (command == null || command.name() == null || command.name().isBlank() || command.name().length() > 160
+            || (command.description() != null && command.description().length() > 2000))
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "请填写160字以内的培训名称，简介不能超过2000字");
+        if (requestKey == null || !requestKey.matches("[a-zA-Z0-9_-]{8,64}"))
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "草稿请求标识无效");
+        trainingAudienceService.lockAllocationOwner(user);
+        var existing = persistence.findDraftByRequest(user, requestKey);
+        if (!existing.isEmpty()) {
+            var result = new LinkedHashMap<>(get(existing.get(0), user));
+            result.put("draftReplayed", true);
+            return result;
+        }
+        var generated = new com.aiquestion.repository.GeneratedId();
+        persistence.insertTraining(command.name().trim(), Objects.toString(command.description(), ""), false, "[]", user, generated);
+        persistence.markDraft(generated.getId(), encode(command), requestKey);
+        return get(generated.getId(), user);
+    }
+
     private Map<String, Object> view(Map<String, Object> row) {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("id", row.get("id"));
@@ -107,6 +135,19 @@ public class TrainingService {
         data.put("surveyEnabled", enabled(row));
         data.put("questions", questions(row));
         data.put("version", row.get("version"));
+        data.put("publicationStatus", draft(row) ? "DRAFT" : "PUBLISHED");
+        if (draft(row)) {
+            try {
+                var saved = json.readValue(row.get("draft_json").toString(), SaveTraining.class);
+                data.put("name", saved.name().trim());
+                data.put("description", Objects.toString(saved.description(), ""));
+                data.put("startAt", saved.startAt()); data.put("endAt", saved.endAt());
+                data.put("category", saved.category()); data.put("requirementType", saved.requirementType());
+                data.put("surveyEnabled", saved.surveyEnabled());
+                data.put("questions", saved.questions() == null ? List.of() : saved.questions());
+                data.put("audience", saved.audience()); data.put("exam", saved.exam());
+            } catch (java.io.IOException e) { throw new IllegalStateException("草稿内容无法读取", e); }
+        }
         return data;
     }
 
@@ -126,8 +167,10 @@ public class TrainingService {
         owner(r, user);
         var v = view(r);
         v.put("responseCount", count(id));
-        v.put("audience", trainingAudienceService.get(id, user));
-        v.put("exam", exams.get(assessmentId(r), user));
+        if (!draft(r)) {
+            v.put("audience", trainingAudienceService.get(id, user));
+            v.put("exam", exams.get(assessmentId(r), user));
+        }
         v.put("examLocked", com.aiquestion.repository.RepositoryRows.one(persistence.countTrainingAttempts(id)) > 0);
         v.put("learningLocked", (r.get("assessment_id") instanceof Number task && com.aiquestion.repository.RepositoryRows.one(persistence.countExamParticipants(id)) > 0) || com.aiquestion.repository.RepositoryRows.one(persistence.countTrainingLearningSessions(id)) > 0);
         return v;
@@ -181,9 +224,9 @@ public class TrainingService {
         String requirement = Objects.toString(command.requirementType(), "REQUIRED");
         if (!Set.of("UNCATEGORIZED", "ONBOARDING", "SAFETY", "POLICY").contains(category) || !Set.of("REQUIRED", "ELECTIVE").contains(requirement))
             throw new BusinessException(ErrorCode.BAD_REQUEST, "培训分类或学习要求无效");
-        var surveyQuestions = command.surveyEnabled() ? command.questions() : List.<TrainingSurveyRules.Question>of();
+        var surveyQuestions = command.surveyEnabled() && command.questions() != null ? command.questions() : List.<TrainingSurveyRules.Question>of();
         TrainingSurveyRules.questions(surveyQuestions);
-        if (command.surveyEnabled() && command.questions().isEmpty())
+        if (command.surveyEnabled() && surveyQuestions.isEmpty())
             throw new BusinessException(ErrorCode.BAD_REQUEST, "开启评估时至少添加一道题");
         if (id == null) {
             var inserted1 = new com.aiquestion.repository.GeneratedId();
@@ -230,6 +273,7 @@ public class TrainingService {
             persistence.updateContent(command.name().trim(), Objects.toString(command.description(), ""), command.surveyEnabled(), encode(surveyQuestions), id);
         }
         persistence.updateSettings(command.assessmentId(), category, requirement, purpose, command.endAt(), command.startAt(), id);
+        persistence.publishDraft(id);
         if (rebuildAudience)
             trainingAudienceService.save(id, user, command.audience());
         if (syncRequiredAudience) trainingAudienceService.appendMissingRequiredLearners(id, user);
@@ -246,6 +290,7 @@ public class TrainingService {
         trainingAudienceService.lockAllocationOwner(user);
         var current = row(id, false);
         owner(current, user);
+        if (draft(current)) throw new BusinessException(ErrorCode.BAD_REQUEST, "草稿不能结束培训或考试");
         Long task = assessmentId(current);
         if (task != null) assessmentRosterService.lockTask(task);
         var locked = row(id, true);
@@ -265,6 +310,7 @@ public class TrainingService {
         trainingAudienceService.lockAllocationOwner(user);
         var current = row(id, false);
         owner(current, user);
+        if (draft(current)) throw new BusinessException(ErrorCode.BAD_REQUEST, "草稿不能结束培训或考试");
         Long task = assessmentId(current);
         if (task == null) throw new BusinessException(ErrorCode.BAD_REQUEST, "本培训未开启考试");
         assessmentRosterService.lockTask(task);
@@ -278,6 +324,32 @@ public class TrainingService {
 
     @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public void delete(long id, long user) {
+        var r = validateDeletion(id, user);
+        Long previousAssessment = assessmentId(r);
+        if (com.aiquestion.repository.RepositoryRows.one(persistence.countMaterials(id)) > 0)
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "请先删除培训材料，再删除培训");
+        var paths = new LinkedHashSet<>(persistence.findVideoStoragePaths(id));
+        // This path only deletes never-started, unused tasks. Keep references belonging to other training.
+        for (var binding : persistence.findDeletionBindings(id, user)) {
+            try {
+                var ids = json.readValue(binding.get("training_ids").toString(), new TypeReference<List<Long>>() {});
+                var kept = ids.stream().filter(value -> value != id).toList();
+                long employee = ((Number) binding.get("employee_id")).longValue();
+                long paper = ((Number) binding.get("paper_id")).longValue();
+                if (kept.isEmpty()) persistence.deleteEmptyBinding(user, employee, paper);
+                else persistence.updateDeletionBinding(user, employee, paper, encode(kept), kept.size() > 1);
+            } catch (java.io.IOException e) { throw new IllegalStateException(e); }
+        }
+        persistence.deleteTraining(id);
+        if (previousAssessment != null) persistence.deleteUnusedManagedExam(previousAssessment, user);
+        paths.forEach(path -> cleanupUnreferencedVideo(path, "training_deleted"));
+        if (previousAssessment != null) exams.retireIfUnlinked(previousAssessment);
+        Long copiedAssessment = copiedAssessmentId(r);
+        if (copiedAssessment != null) deleteCopiedAssessment(copiedAssessment, user);
+    }
+
+    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public Map<String, Object> validateDeletion(long id, long user) {
         trainingAudienceService.lockAllocationOwner(user);
         var existing = row(id, false);
         owner(existing, user);
@@ -288,7 +360,7 @@ public class TrainingService {
         owner(r, user);
         if (!Objects.equals(previousAssessment, assessmentId(r)))
             throw new BusinessException(ErrorCode.BAD_REQUEST, "培训关联考试已变更，请刷新后重试");
-        Integer notStarted = com.aiquestion.repository.RepositoryRows.one(persistence.countUpcomingTrainings(id));
+        Integer notStarted = draft(r) ? 1 : com.aiquestion.repository.RepositoryRows.one(persistence.countUpcomingTrainings(id));
         if (!Integer.valueOf(1).equals(notStarted))
             throw new BusinessException(ErrorCode.BAD_REQUEST, "只有未开始的培训可以删除");
         if (previousAssessment != null && com.aiquestion.repository.RepositoryRows.one(persistence.countParticipantsBeforeDelete(id)) > 0)
@@ -297,15 +369,7 @@ public class TrainingService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "已有反馈，不能删除培训，可关闭评估");
         if (com.aiquestion.repository.RepositoryRows.one(persistence.countSessionsBeforeDelete(id)) > 0)
             throw new BusinessException(ErrorCode.BAD_REQUEST, "已有学习记录，不能删除培训");
-        if (com.aiquestion.repository.RepositoryRows.one(persistence.countMaterials(id)) > 0)
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "请先删除培训材料，再删除培训");
-        var paths = new LinkedHashSet<>(persistence.findVideoStoragePaths(id));
-        persistence.deleteTraining(id);
-        paths.forEach(path -> cleanupUnreferencedVideo(path, "training_deleted"));
-        if (previousAssessment != null) exams.retireIfUnlinked(previousAssessment);
-        Long copiedAssessment = copiedAssessmentId(r);
-        if (copiedAssessment != null)
-            deleteCopiedAssessment(copiedAssessment, user);
+        return r;
     }
 
     private Long assessmentId(Map<String, Object> training) {
@@ -335,6 +399,7 @@ public class TrainingService {
     }
 
     public Map<String, Object> survey(long id, long user) {
+        if (draft(row(id, false))) throw new BusinessException(ErrorCode.NOT_FOUND, "培训尚未正式保存");
         requireLearner(id, user);
         return surveyView(id, "user_id", user);
     }

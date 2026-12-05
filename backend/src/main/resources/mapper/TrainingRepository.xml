@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.aiquestion.repository.TrainingRepository">
+  <select id="findDraftByRequest" resultType="java.lang.Long">SELECT id FROM training WHERE created_by=#{ownerId} AND draft_request_key=#{requestKey}</select>
+  <update id="markDraft">UPDATE training SET publication_status='DRAFT',draft_json=#{draftJson},draft_request_key=#{requestKey},audience_type='USERS' WHERE id=#{trainingId}</update>
+  <update id="publishDraft">UPDATE training SET publication_status='PUBLISHED',draft_json=NULL WHERE id=#{trainingId}</update>
   <select id="countTrainingAttempts" resultType="java.lang.Integer">SELECT COUNT(*) FROM assessment_attempt a JOIN training t ON t.assessment_id=a.task_id WHERE t.id=#{trainingId}</select>
   <update id="bumpVersion">UPDATE training SET version=version+1 WHERE id=#{trainingId}</update>
   <select id="countOtherTrainingReferences" resultType="java.lang.Integer">SELECT COUNT(*) FROM training t JOIN assessment_task a ON a.id=t.assessment_id WHERE a.id=#{assessmentId} AND (#{trainingId} IS NULL OR t.id!=#{trainingId})</select>
@@ -51,7 +54,7 @@
     UPDATE training SET copied_assessment_id=NULL WHERE id=#{trainingId}
   </update>
   <select id="countUpcomingTrainings" resultType="java.lang.Integer">
-    SELECT COUNT(*) FROM training WHERE id=#{trainingId} AND start_at&gt;CURRENT_TIMESTAMP(3) AND (end_at IS NULL OR end_at&gt;=CURRENT_TIMESTAMP(3))
+    SELECT COUNT(*) FROM training WHERE id=#{trainingId} AND publication_status='PUBLISHED' AND start_at&gt;DATE_ADD(UTC_TIMESTAMP(3), INTERVAL 8 HOUR) AND (end_at IS NULL OR end_at&gt;DATE_ADD(UTC_TIMESTAMP(3), INTERVAL 8 HOUR))
   </select>
   <select id="countParticipantsBeforeDelete" resultType="java.lang.Integer">
     SELECT COUNT(*) FROM assessment_participant p JOIN training t ON t.assessment_id=p.task_id WHERE t.id=#{trainingId} AND EXISTS (SELECT 1 FROM training_audience r WHERE r.training_id=t.id AND r.employee_id=p.employee_id)
@@ -62,6 +65,17 @@
   <select id="countMaterials" resultType="java.lang.Integer">
     SELECT COUNT(*) FROM training_material WHERE training_id=#{trainingId}
   </select>
+  <select id="findDeletionBindings" resultType="java.util.LinkedHashMap">
+    SELECT * FROM learner_paper_binding WHERE owner_id=#{ownerId} AND JSON_CONTAINS(training_ids,CAST(#{trainingId} AS JSON)) FOR UPDATE
+  </select>
+  <update id="updateDeletionBinding">UPDATE learner_paper_binding SET training_ids=#{ids},legacy_conflict=#{conflict} WHERE owner_id=#{ownerId} AND employee_id=#{employeeId} AND paper_id=#{paperId}</update>
+  <delete id="deleteEmptyBinding">DELETE FROM learner_paper_binding WHERE owner_id=#{ownerId} AND employee_id=#{employeeId} AND paper_id=#{paperId}</delete>
+  <delete id="deleteUnusedManagedExam">
+    DELETE FROM assessment_task WHERE id=#{assessmentId} AND created_by=#{ownerId} AND training_managed=TRUE
+      AND NOT EXISTS(SELECT 1 FROM training WHERE assessment_id=#{assessmentId} OR copied_assessment_id=#{assessmentId})
+      AND NOT EXISTS(SELECT 1 FROM assessment_participant WHERE task_id=#{assessmentId})
+      AND NOT EXISTS(SELECT 1 FROM candidate_learning_session WHERE task_id=#{assessmentId})
+  </delete>
   <delete id="deleteTraining">
     DELETE FROM training WHERE id=#{trainingId}
   </delete>
