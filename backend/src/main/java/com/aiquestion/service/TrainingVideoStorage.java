@@ -73,16 +73,40 @@ public class TrainingVideoStorage {
         return response.body(new FileSystemResource(file));
     }
     public double durationSeconds(Map<String, Object> row) {
+        String key = row.get("storage_path").toString();
+        if (key.startsWith("oss:") || key.startsWith("eds:")) {
+            validatedKey(key);
+            try (var lease = cache.borrowFile(key, () -> oss.open(key))) {
+                return probeDuration(lease.path());
+            } catch (java.io.IOException ex) {
+                log.warn("video event=duration_probe_failed key={} type={}", VideoLog.id(key), ex.getClass().getSimpleName());
+                throw new BusinessException(ErrorCode.SYSTEM_ERROR, "暂时无法核实视频时长，请重试或联系管理员检查视频文件");
+            }
+        }
+        Path file = legacyFile(key);
+        if (!Files.isRegularFile(file)) {
+            log.info("video event=legacy_video_missing");
+            throw new BusinessException(ErrorCode.NOT_FOUND, "历史视频文件不存在，请重新上传至 OSS");
+        }
+        return probeDuration(file);
+    }
+
+    private double probeDuration(Path file) {
         Process probe = null;
         try {
-            var file = content(row).getBody().getFile();
             probe = new ProcessBuilder("ffprobe", "-v", "error", "-protocol_whitelist", "file",
                     "-format_whitelist", "mov,matroska,webm", "-show_entries", "format=duration",
-                    "-of", "default=nw=1:nk=1", file.getAbsolutePath())
+                    "-of", "default=nw=1:nk=1", file.toAbsolutePath().toString())
                     .redirectError(ProcessBuilder.Redirect.DISCARD).start();
-            if (probe.waitFor(8, java.util.concurrent.TimeUnit.SECONDS) && probe.exitValue() == 0) {
-                double seconds = Double.parseDouble(new String(probe.getInputStream().readNBytes(128)).trim());
-                if (Double.isFinite(seconds) && seconds > 0) return seconds;
+            if (!probe.waitFor(8, java.util.concurrent.TimeUnit.SECONDS)) {
+                log.warn("video event=duration_probe_timeout");
+            } else if (probe.exitValue() != 0) {
+                log.warn("video event=duration_probe_exit code={}", probe.exitValue());
+            } else {
+                try (var input = probe.getInputStream()) {
+                    double seconds = Double.parseDouble(new String(input.readNBytes(128)).trim());
+                    if (Double.isFinite(seconds) && seconds > 0) return seconds;
+                }
             }
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();

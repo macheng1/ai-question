@@ -1,8 +1,11 @@
 package com.aiquestion.service;
 
 import com.aiquestion.common.*;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import java.util.*;
 import com.aiquestion.repository.CandidateLearningRepository;
 
@@ -13,13 +16,24 @@ public class CandidateLearningService {
 
     private final TrainingVideoStorage videoStorage;
 
+    private final TransactionTemplate transactions;
+
+    private final Object[] durationProbeLocks = new Object[64];
+
     public CandidateLearningService(CandidateLearningRepository persistence, AssessmentRosterService assessmentRosterService, LearningClock learningClock, MaterialLearningService materialLearningService, TrainingAudienceService trainingAudienceService, TrainingVideoStorage videoStorage) {
+        this(persistence, assessmentRosterService, learningClock, materialLearningService, trainingAudienceService, videoStorage, null);
+    }
+
+    @Autowired
+    public CandidateLearningService(CandidateLearningRepository persistence, AssessmentRosterService assessmentRosterService, LearningClock learningClock, MaterialLearningService materialLearningService, TrainingAudienceService trainingAudienceService, TrainingVideoStorage videoStorage, PlatformTransactionManager transactionManager) {
         this.videoStorage = videoStorage;
         this.persistence = persistence;
         this.assessmentRosterService = assessmentRosterService;
         this.learningClock = learningClock;
         this.materialLearningService = materialLearningService;
         this.trainingAudienceService = trainingAudienceService;
+        this.transactions = transactionManager == null ? null : new TransactionTemplate(transactionManager);
+        Arrays.setAll(durationProbeLocks, i -> new Object());
     }
 
     public static void validate(String name, String phone) {
@@ -83,29 +97,38 @@ public class CandidateLearningService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "视频进度无效，请按顺序观看");
     }
 
-    @Transactional
     public Map<String, Object> progress(long task, long video, String token, double position, double duration, boolean completed) {
         return progress(task, video, token, position, duration, completed, null);
     }
 
-    @Transactional
     public Map<String, Object> progress(long task, long video, String token, double position, double duration, boolean completed, String requestId) {
         if (requestId != null && (requestId.isBlank() || requestId.length() > 80))
             throw new BusinessException(ErrorCode.BAD_REQUEST, "进度请求标识无效");
         var row = video(task, video, token);
-        var saved = com.aiquestion.repository.RepositoryRows.one(persistence.lockVideoProgress(com.aiquestion.repository.RepositoryRows.nullableLong(row.get("session_id")), video));
-        if (requestId != null && requestId.equals(saved.get("last_request_id")))
-            return Map.of("positionSeconds", saved.get("position_seconds"), "completed", com.aiquestion.repository.RepositoryRows.booleanValue(saved,"completed"));
-        double previous = ((Number) saved.get("position_seconds")).doubleValue();
         // Validate shape/end position here; advancement is checked against the active
         // video's rolling server budget below, never time since the progress row was created.
         validateProgress(position, duration, position, 0, completed);
+        // 完成状态会影响考试解锁，因此必须按服务端从文件核实的时长判断。
+        // 核实动作放在事务和数据库行锁之外，避免回源下载和 ffprobe 长时间占用连接或锁住员工计时器。
+        if (completed && !com.aiquestion.repository.RepositoryRows.booleanValue(row, "progress_completed")) {
+            double trustedDuration = resolveVerifiedDuration(video, row);
+            validateProgress(position, trustedDuration, position, 0, true);
+        }
+        return inTransaction(() -> saveProgress(video, row, position, completed, requestId));
+    }
+
+    private Map<String, Object> saveProgress(long video, Map<String, Object> row, double position, boolean completed, String requestId) {
+        long sessionId = ((Number) row.get("session_id")).longValue();
+        var saved = com.aiquestion.repository.RepositoryRows.one(persistence.lockVideoProgress(sessionId, video));
+        if (requestId != null && requestId.equals(saved.get("last_request_id")))
+            return Map.of("positionSeconds", saved.get("position_seconds"), "completed", com.aiquestion.repository.RepositoryRows.booleanValue(saved,"completed"));
+        double previous = ((Number) saved.get("position_seconds")).doubleValue();
         boolean wasCompleted = com.aiquestion.repository.RepositoryRows.booleanValue(saved, "completed");
         if (wasCompleted) {
             // Replay remains available, but a completed video cannot earn more study time.
             // Observe the shared clock with zero credit so replay cannot bank delay carry
             // for another video/document. Keep the original completion/progress record intact.
-            learningClock.creditVideo(((Number) row.get("session_id")).longValue(), video, 0,
+            learningClock.creditVideo(sessionId, video, 0,
                     ((Number) saved.get("recent_elapsed")).doubleValue());
             return Map.of("positionSeconds", previous, "completed", true);
         }
@@ -121,24 +144,32 @@ public class CandidateLearningService {
         double anchor = Math.max(previous, lastPlay);
         double requested = Math.max(0, position - anchor);
         Double savedBalance = saved.get("validation_balance") instanceof Number n ? n.doubleValue() : null;
-        double balance = learningClock.validateVideoAdvance(((Number) row.get("session_id")).longValue(),
+        double balance = learningClock.validateVideoAdvance(sessionId,
                 video, requested, elapsed, savedBalance);
-        // 完成状态会影响考试解锁，因此必须按服务端从文件核实的时长判断。
-        // 旧视频也在首次确认完成时读取时长，后续学员可复用同一结果。
-        if (done) {
-            double trustedDuration;
-            if (row.get("verified_duration_seconds") instanceof Number stored) {
-                trustedDuration = stored.doubleValue();
-            } else {
-                trustedDuration = videoStorage.durationSeconds(row);
-                persistence.saveVideoDuration(video, trustedDuration);
-            }
-            validateProgress(position, trustedDuration, position, 0, true);
-        }
-        watched += learningClock.creditVideo(((Number) row.get("session_id")).longValue(), video, requested, elapsed);
-        persistence.updateVideoProgress(next, done, watched, next, requestId, done, com.aiquestion.repository.RepositoryRows.nullableLong(row.get("session_id")), video);
-        persistence.updateValidationBalance(((Number) row.get("session_id")).longValue(), video, balance);
+        watched += learningClock.creditVideo(sessionId, video, requested, elapsed);
+        persistence.updateVideoProgress(next, done, watched, next, requestId, done, sessionId, video);
+        persistence.updateValidationBalance(sessionId, video, balance);
         return Map.of("positionSeconds", next, "completed", done);
+    }
+
+    private double resolveVerifiedDuration(long video, Map<String, Object> row) {
+        if (row.get("verified_duration_seconds") instanceof Number stored) {
+            return stored.doubleValue();
+        }
+        synchronized (durationProbeLocks[Math.floorMod(Long.hashCode(video), durationProbeLocks.length)]) {
+            var persisted = persistence.findVideoDuration(video);
+            if (persisted != null && !persisted.isEmpty() && persisted.get(0) != null) {
+                return persisted.get(0);
+            }
+            double trusted = videoStorage.durationSeconds(row);
+            persistence.saveVideoDuration(video, trusted);
+            return trusted;
+        }
+    }
+
+    private <T> T inTransaction(java.util.function.Supplier<T> action) {
+        if (transactions == null) return action.get();
+        return transactions.execute(status -> action.get());
     }
 
     private final AssessmentRosterService assessmentRosterService;

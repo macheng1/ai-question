@@ -127,7 +127,6 @@ public class TrainingVideoCache {
     }
     long size = length;
     return new AbstractResource() {
-      @Override public java.io.File getFile() { return file.toFile(); }
       @Override public String getDescription() { return key; }
       @Override public long contentLength() { return size; }
       @Override public InputStream getInputStream() throws IOException {
@@ -155,6 +154,99 @@ public class TrainingVideoCache {
         };
       }
     };
+  }
+
+  /** Holds a cache reader lease or temporary local copy while an external tool inspects the video. */
+  interface LocalFileLease extends AutoCloseable {
+    Path path();
+    @Override void close() throws IOException;
+  }
+
+  LocalFileLease borrowFile(String key, Supplier<StoredObject> origin) throws IOException {
+    Path file = file(key);
+    LocalFileLease lease = acquireCachedLease(file);
+    if (lease != null) return lease;
+    synchronized (lock(file)) {
+      lease = acquireCachedLease(file);
+      if (lease != null) return lease;
+      StoredObject object = openOrigin(key, origin, "duration_probe");
+      long length = object.length();
+      try (InputStream input = object.stream()) {
+        boolean stored = false;
+        boolean cacheWriteFailed = false;
+        if (length >= 0) {
+          try {
+            stored = store(file, length, input, key, "probe");
+          } catch (IOException ex) {
+            cacheWriteFailed = true;
+            log.warn("video event=duration_probe_cache_fallback key={} errorType={}",
+                key, ex.getClass().getSimpleName());
+          }
+        }
+        if (stored) {
+          lease = acquireCachedLease(file);
+          if (lease != null) return lease;
+        } else if (!cacheWriteFailed) {
+          return copyToTempLease(key, input, length);
+        }
+      }
+    }
+    // Cache write failed (old stream may be partially consumed) or file was evicted immediately;
+    // reopen the origin stream and copy to a dedicated temp file.
+    StoredObject fallback = openOrigin(key, origin, "duration_probe_fallback");
+    try (InputStream input = fallback.stream()) {
+      return copyToTempLease(key, input, fallback.length());
+    }
+  }
+
+  private synchronized LocalFileLease acquireCachedLease(Path file) {
+    if (cachedLength(file) == null) return null;
+    Entry entry = files.get(file);
+    entry.readers++;
+    return new LocalFileLease() {
+      private boolean closed;
+      @Override public Path path() { return file; }
+      @Override public void close() {
+        synchronized (TrainingVideoCache.this) {
+          if (closed) return;
+          closed = true;
+          if (--entry.readers == 0 && entry.removed) used -= entry.bytes;
+        }
+      }
+    };
+  }
+
+  private LocalFileLease copyToTempLease(String key, InputStream input, long expectedLength) throws IOException {
+    String suffix = key.endsWith(".webm") ? ".webm" : ".mp4";
+    Path temp = Files.createTempFile("aiquestion-video-probe-", suffix);
+    boolean ok = false;
+    try {
+      long total = 0;
+      try (OutputStream output = Files.newOutputStream(temp)) {
+        byte[] buffer = new byte[128 * 1024];
+        int count;
+        while ((count = input.read(buffer)) != -1) {
+          total += count;
+          if (expectedLength >= 0 && total > expectedLength)
+            throw new IOException("视频超过对象存储声明的长度");
+          output.write(buffer, 0, count);
+        }
+        if (expectedLength >= 0 && total != expectedLength)
+          throw new IOException("视频文件长度与对象存储不符");
+      }
+      ok = true;
+      return new LocalFileLease() {
+        private boolean closed;
+        @Override public Path path() { return temp; }
+        @Override public void close() throws IOException {
+          if (closed) return;
+          closed = true;
+          Files.deleteIfExists(temp);
+        }
+      };
+    } finally {
+      if (!ok) Files.deleteIfExists(temp);
+    }
   }
 
   private StoredObject openOrigin(String key, Supplier<StoredObject> origin, String purpose) {

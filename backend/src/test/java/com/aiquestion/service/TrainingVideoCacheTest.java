@@ -148,4 +148,46 @@ class TrainingVideoCacheTest {
         .andExpect(content().bytes(new byte[]{11, 22}));
     assertEquals(0, reads.get());
   }
+
+  @Test void borrowFileProtectsCachedFileFromEvictionAndFallsBackToTempWhenDisabled() throws Exception {
+    init(5, 0);
+    String other = key();
+    try (var lease = cache.borrowFile(key, this::origin)) {
+      assertEquals(path(key), lease.path());
+      assertArrayEquals(data, Files.readAllBytes(lease.path()));
+      // Another video cannot evict the leased cached file while ffprobe is reading it.
+      cache.resource(other, this::origin);
+      assertTrue(Files.exists(path(key)));
+      assertFalse(Files.exists(path(other)));
+    }
+    cache.resource(other, this::origin);
+    assertFalse(Files.exists(path(key)));
+
+    // When caching is disabled, borrowFile still provides a readable local file and cleans it up.
+    init(0, 0);
+    Path temp;
+    try (var lease = cache.borrowFile(key, this::origin)) {
+      temp = lease.path();
+      assertTrue(Files.isRegularFile(temp));
+      assertArrayEquals(data, Files.readAllBytes(temp));
+    }
+    assertFalse(Files.exists(temp));
+  }
+
+  @Test void borrowFileFallsBackToFreshOriginStreamWhenCacheWriteFails() throws Exception {
+    init(100, 0);
+    // Block the .part target with a non-empty directory so store() fails with IOException.
+    Path blockingDir = Path.of(path(key) + ".part");
+    Files.createDirectory(blockingDir);
+    Files.writeString(blockingDir.resolve("lock"), "occupied");
+    Path temp;
+    try (var lease = cache.borrowFile(key, this::origin)) {
+      temp = lease.path();
+      assertNotEquals(path(key), temp);
+      assertTrue(Files.isRegularFile(temp));
+      assertArrayEquals(data, Files.readAllBytes(temp));
+    }
+    assertFalse(Files.exists(temp));
+    assertEquals(2, reads.get());
+  }
 }

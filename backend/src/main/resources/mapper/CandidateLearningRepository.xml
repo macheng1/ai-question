@@ -38,7 +38,7 @@
     SELECT v.id,v.training_id trainingId,v.title,p.position_seconds positionSeconds,p.completed FROM training_video v JOIN training t ON t.id=v.training_id JOIN candidate_video_progress p ON p.video_id=v.id AND p.session_id=#{sessionId} WHERE <choose><when test="examTask">t.assessment_id=#{taskId}</when><otherwise>t.id=#{taskId}</otherwise></choose> AND EXISTS (SELECT 1 FROM candidate_learning_session learner JOIN training_audience r ON r.employee_id=learner.employee_id WHERE learner.id=#{sessionId} AND r.training_id=t.id) ORDER BY t.id,v.sort_order,v.id
   </select>
   <select id="findAuthorizedVideo" resultType="java.util.LinkedHashMap">
-    SELECT v.*,p.session_id,s.employee_id FROM training_video v JOIN training t ON t.id=v.training_id JOIN candidate_video_progress p ON p.video_id=v.id JOIN candidate_learning_session s ON s.id=p.session_id WHERE <choose><when test="examTask">t.assessment_id=#{taskId}</when><otherwise>t.id=#{taskId}</otherwise></choose> AND EXISTS (SELECT 1 FROM training_audience r WHERE r.training_id=t.id AND r.employee_id=s.employee_id) AND s.<choose><when test="examTask">task_id</when><otherwise>training_id</otherwise></choose>=#{sessionTaskId} AND s.token=#{token} AND v.id=#{videoId}
+    SELECT v.*,p.session_id,p.completed progress_completed,s.employee_id FROM training_video v JOIN training t ON t.id=v.training_id JOIN candidate_video_progress p ON p.video_id=v.id JOIN candidate_learning_session s ON s.id=p.session_id WHERE <choose><when test="examTask">t.assessment_id=#{taskId}</when><otherwise>t.id=#{taskId}</otherwise></choose> AND EXISTS (SELECT 1 FROM training_audience r WHERE r.training_id=t.id AND r.employee_id=s.employee_id) AND s.<choose><when test="examTask">task_id</when><otherwise>training_id</otherwise></choose>=#{sessionTaskId} AND s.token=#{token} AND v.id=#{videoId}
   </select>
   <select id="lockVideoProgress" resultType="java.util.LinkedHashMap">
     SELECT validation_balance,last_request_id,studied_seconds,last_play_position,GREATEST(0,TIMESTAMPDIFF(MICROSECOND,updated_at,CURRENT_TIMESTAMP(3))/1000000.0) recent_elapsed,position_seconds,baseline_position,completed,GREATEST(0,TIMESTAMPDIFF(MICROSECOND,baseline_at,CURRENT_TIMESTAMP(3))/1000000.0) elapsed FROM candidate_video_progress WHERE session_id=#{sessionId} AND video_id=#{videoId} FOR UPDATE
@@ -46,6 +46,9 @@
   <update id="updateVideoProgress">
     UPDATE candidate_video_progress SET last_request_id=#{requestId},position_seconds=#{positionSeconds},baseline_position=#{positionSeconds},baseline_at=CURRENT_TIMESTAMP(3),completed=#{completed},studied_seconds=#{studiedSeconds},last_play_position=#{playPosition},first_studied_at=COALESCE(first_studied_at,CURRENT_TIMESTAMP(3)),completed_at=IF(#{markCompleted} AND completed_at IS NULL,CURRENT_TIMESTAMP(3),completed_at),updated_at=CURRENT_TIMESTAMP(3) WHERE session_id=#{sessionId} AND video_id=#{videoId}
   </update>
+  <select id="findVideoDuration" resultType="java.lang.Double">
+    SELECT verified_duration_seconds FROM training_video WHERE id=#{videoId} AND verified_duration_seconds IS NOT NULL
+  </select>
   <update id="saveVideoDuration">UPDATE training_video SET verified_duration_seconds=#{duration} WHERE id=#{videoId} AND verified_duration_seconds IS NULL</update>
   <update id="updateValidationBalance">
     UPDATE candidate_video_progress SET validation_balance=#{balance} WHERE session_id=#{sessionId} AND video_id=#{videoId}
