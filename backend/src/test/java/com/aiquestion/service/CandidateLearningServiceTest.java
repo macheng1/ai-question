@@ -17,7 +17,7 @@ class CandidateLearningServiceTest {
   org.mockito.Mockito.when(audience.employeeId(1L,"A","1")).thenReturn(42L);
   org.mockito.Mockito.when(repository.countIncompleteVideos(1L,1L,42L,true)).thenReturn(java.util.List.of(0));
   org.mockito.Mockito.when(repository.countIncompletePages(1L,1L,42L,true)).thenReturn(java.util.List.of(0));
-  var service = new CandidateLearningService(repository, org.mockito.Mockito.mock(AssessmentRosterService.class), org.mockito.Mockito.mock(LearningClock.class), org.mockito.Mockito.mock(MaterialLearningService.class), audience);
+  var service = new CandidateLearningService(repository, org.mockito.Mockito.mock(AssessmentRosterService.class), org.mockito.Mockito.mock(LearningClock.class), org.mockito.Mockito.mock(MaterialLearningService.class), audience, org.mockito.Mockito.mock(TrainingVideoStorage.class));
   assertDoesNotThrow(()->service.requireComplete(1,"A","1"));
   org.mockito.Mockito.verify(audience).requireOpenTask(1L,42L);
   org.mockito.Mockito.verify(repository).confirmSessionsCompleted(1L,42L,true);

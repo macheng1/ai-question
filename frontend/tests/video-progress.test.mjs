@@ -39,3 +39,14 @@ test('disposed player cannot retry or acknowledge a late response', async () => 
 test('playing event slightly after resume does not strand the frontier',()=>{
  const t=createVideoProgressTracker(10,0);t.start(10.2,1000);t.sample(11,2000);assert.equal(t.position(),11);
 });
+
+// The backend receives a monotonic frontier, not replayed segments.
+test('replay crossing the saved frontier only exposes the newly watched tail',()=>{
+ const t=createVideoProgressTracker(30,0);
+ assert.equal(t.seek(10,0,false),10);t.start(10,0);
+ t.sample(20,10000);assert.equal(t.position(),30);
+ t.sample(30,20000);assert.equal(t.position(),30);
+ t.sample(35,25000);assert.equal(t.position(),35);
+ t.stop(35,25000);t.start(35,600000);
+ t.sample(40,605000);assert.equal(t.position(),40);
+});

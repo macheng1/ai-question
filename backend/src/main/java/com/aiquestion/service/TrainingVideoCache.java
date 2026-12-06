@@ -127,6 +127,7 @@ public class TrainingVideoCache {
     }
     long size = length;
     return new AbstractResource() {
+      @Override public java.io.File getFile() { return file.toFile(); }
       @Override public String getDescription() { return key; }
       @Override public long contentLength() { return size; }
       @Override public InputStream getInputStream() throws IOException {

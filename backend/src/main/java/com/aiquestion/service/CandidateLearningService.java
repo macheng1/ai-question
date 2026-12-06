@@ -11,7 +11,10 @@ public class CandidateLearningService {
 
     private final CandidateLearningRepository persistence;
 
-    public CandidateLearningService(CandidateLearningRepository persistence, AssessmentRosterService assessmentRosterService, LearningClock learningClock, MaterialLearningService materialLearningService, TrainingAudienceService trainingAudienceService) {
+    private final TrainingVideoStorage videoStorage;
+
+    public CandidateLearningService(CandidateLearningRepository persistence, AssessmentRosterService assessmentRosterService, LearningClock learningClock, MaterialLearningService materialLearningService, TrainingAudienceService trainingAudienceService, TrainingVideoStorage videoStorage) {
+        this.videoStorage = videoStorage;
         this.persistence = persistence;
         this.assessmentRosterService = assessmentRosterService;
         this.learningClock = learningClock;
@@ -94,23 +97,47 @@ public class CandidateLearningService {
         if (requestId != null && requestId.equals(saved.get("last_request_id")))
             return Map.of("positionSeconds", saved.get("position_seconds"), "completed", com.aiquestion.repository.RepositoryRows.booleanValue(saved,"completed"));
         double previous = ((Number) saved.get("position_seconds")).doubleValue();
-        // The allowance belongs to the persisted baseline, never to each request.
-        validateProgress(position, duration, ((Number) saved.get("baseline_position")).doubleValue(), ((Number) saved.get("elapsed")).doubleValue(), completed);
-        boolean done = completed || Boolean.TRUE.equals(saved.get("completed")) || "1".equals(String.valueOf(saved.get("completed")));
+        // Validate shape/end position here; advancement is checked against the active
+        // video's rolling server budget below, never time since the progress row was created.
+        validateProgress(position, duration, position, 0, completed);
+        boolean wasCompleted = com.aiquestion.repository.RepositoryRows.booleanValue(saved, "completed");
+        if (wasCompleted) {
+            // Replay remains available, but a completed video cannot earn more study time.
+            // Observe the shared clock with zero credit so replay cannot bank delay carry
+            // for another video/document. Keep the original completion/progress record intact.
+            learningClock.creditVideo(((Number) row.get("session_id")).longValue(), video, 0,
+                    ((Number) saved.get("recent_elapsed")).doubleValue());
+            return Map.of("positionSeconds", previous, "completed", true);
+        }
+        boolean done = completed;
         double next = Math.max(previous, position);
         double elapsed = ((Number) saved.get("recent_elapsed")).doubleValue();
         double watched = saved.get("studied_seconds") instanceof Number n ? n.doubleValue() : 0;
-        boolean wasCompleted = com.aiquestion.repository.RepositoryRows.booleanValue(saved, "completed");
         // A late request from an unfinished video must not reset the latest timing anchor.
-        if (!wasCompleted && position < previous)
+        if (position < previous)
             return Map.of("positionSeconds", previous, "completed", false);
         double lastPlay = saved.get("last_play_position") instanceof Number n ? n.doubleValue() : previous;
-        // Old/out-of-order positions must not reopen already credited segments while learning.
-        // Completed videos retain the existing ability to replay and accumulate real viewing time.
-        double anchor = wasCompleted ? lastPlay : Math.max(previous, lastPlay);
+        // 视频要求顺序观看。回看后越过已确认的位置时，只为新看的一段计时。
+        double anchor = Math.max(previous, lastPlay);
         double requested = Math.max(0, position - anchor);
+        Double savedBalance = saved.get("validation_balance") instanceof Number n ? n.doubleValue() : null;
+        double balance = learningClock.validateVideoAdvance(((Number) row.get("session_id")).longValue(),
+                video, requested, elapsed, savedBalance);
+        // 完成状态会影响考试解锁，因此必须按服务端从文件核实的时长判断。
+        // 旧视频也在首次确认完成时读取时长，后续学员可复用同一结果。
+        if (done) {
+            double trustedDuration;
+            if (row.get("verified_duration_seconds") instanceof Number stored) {
+                trustedDuration = stored.doubleValue();
+            } else {
+                trustedDuration = videoStorage.durationSeconds(row);
+                persistence.saveVideoDuration(video, trustedDuration);
+            }
+            validateProgress(position, trustedDuration, position, 0, true);
+        }
         watched += learningClock.creditVideo(((Number) row.get("session_id")).longValue(), video, requested, elapsed);
-        persistence.updateVideoProgress(next, done, watched, wasCompleted ? position : next, requestId, done, com.aiquestion.repository.RepositoryRows.nullableLong(row.get("session_id")), video);
+        persistence.updateVideoProgress(next, done, watched, next, requestId, done, com.aiquestion.repository.RepositoryRows.nullableLong(row.get("session_id")), video);
+        persistence.updateValidationBalance(((Number) row.get("session_id")).longValue(), video, balance);
         return Map.of("positionSeconds", next, "completed", done);
     }
 

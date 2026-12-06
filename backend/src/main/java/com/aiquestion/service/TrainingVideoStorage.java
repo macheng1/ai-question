@@ -72,6 +72,28 @@ public class TrainingVideoStorage {
         log.info("video event=playback_resource source=legacy");
         return response.body(new FileSystemResource(file));
     }
+    public double durationSeconds(Map<String, Object> row) {
+        Process probe = null;
+        try {
+            var file = content(row).getBody().getFile();
+            probe = new ProcessBuilder("ffprobe", "-v", "error", "-protocol_whitelist", "file",
+                    "-format_whitelist", "mov,matroska,webm", "-show_entries", "format=duration",
+                    "-of", "default=nw=1:nk=1", file.getAbsolutePath())
+                    .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+            if (probe.waitFor(8, java.util.concurrent.TimeUnit.SECONDS) && probe.exitValue() == 0) {
+                double seconds = Double.parseDouble(new String(probe.getInputStream().readNBytes(128)).trim());
+                if (Double.isFinite(seconds) && seconds > 0) return seconds;
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        } catch (java.io.IOException | NumberFormatException ex) {
+            log.warn("video event=duration_probe_failed type={}", ex.getClass().getSimpleName());
+        } finally {
+            if (probe != null) probe.destroyForcibly();
+        }
+        throw new BusinessException(ErrorCode.SYSTEM_ERROR, "暂时无法核实视频时长，请重试或联系管理员检查视频文件");
+    }
+
     void deleteAfterCommit(String key, String reason) {
         TransactionSynchronizationManager.registerSynchronization(
             new TransactionSynchronization() {

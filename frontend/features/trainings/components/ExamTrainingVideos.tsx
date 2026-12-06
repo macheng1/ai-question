@@ -104,6 +104,7 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
     let alive = true, lastSaved = video.positionSeconds, confirmed = video.positionSeconds;
     let requested = false, finishRequested = false, initialized = false, blocked = false;
     let refreshRequested = false, savedComplete = video.completed, synchronizing = false;
+    let playbackSync = false, synchronizedPlay = false;
     let savingPromise: Promise<void> | null = null;
     const tracker = createVideoProgressTracker(confirmed, performance.now());
     setSaveError(""); setNotice(""); setSaving(false);
@@ -186,19 +187,46 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
       if (!queue.pending() && !blocked && Math.abs(element.currentTime - lastSaved) >= 2) void persist().catch(() => {});
     };
     const pause = () => {
+      if (playbackSync) return;
       tracker.stop(element.currentTime, performance.now());
       if (!blocked && !synchronizing) void persist(element.ended).catch(() => {});
     };
     const play = () => {
       if (blocked || synchronizing) { element.pause(); return; }
-      setNotice(""); refreshRequested = true; void persist().catch(() => {});
+      if (synchronizedPlay) { synchronizedPlay = false; setNotice(""); return; }
+      if (playbackSync) { element.pause(); return; }
+      // Do not play while the zero-advance refresh is in flight: its delayed arrival
+      // must not erase time already watched before the server establishes the new window.
+      playbackSync = true;
+      element.pause();
+      tracker.stop(element.currentTime, performance.now());
+      setNotice(""); refreshRequested = true;
+      void (async () => {
+        try {
+          await persist();
+          if (!alive || blocked || synchronizing || leavingRef.current) return;
+          if (document.visibilityState === "hidden") {
+            setNotice("页面进入后台，视频已暂停。返回后点击继续播放。");
+            return;
+          }
+          // 下一次 play 事件消费这次同步结果。若浏览器拒绝自动播放，保留标记给
+          // 学员的下一次手动点击，否则点击后再次异步同步会丢失浏览器的用户手势。
+          playbackSync = false; synchronizedPlay = true;
+          try { await element.play(); }
+          catch {
+            if (alive && !leavingRef.current && synchronizedPlay) setNotice("进度已同步，请点击继续播放。");
+          }
+        } catch { /* persist already pauses and exposes retry/synchronization actions. */ }
+        finally { playbackSync = false; }
+      })();
     };
-    const playing = () => tracker.start(element.currentTime, performance.now());
+    const playing = () => { if (!playbackSync && !element.paused) tracker.start(element.currentTime, performance.now()); };
     const waiting = () => tracker.stop(element.currentTime, performance.now());
     const ended = () => { tracker.stop(element.currentTime, performance.now()); void persist(true).catch(() => {}); };
     const rate = () => { if (element.playbackRate !== 1) element.playbackRate = 1; };
     const flushOnLeave = () => { if (!savedComplete && !blocked && !synchronizing) void persist(element.ended).catch(() => {}); };
     const hide = () => {
+      if (document.visibilityState === "hidden") synchronizedPlay = false;
       if (document.visibilityState === "hidden" && !element.paused) {
         tracker.stop(element.currentTime, performance.now()); element.pause();
         setNotice("页面进入后台，视频已暂停。返回后点击继续播放。"); flushOnLeave();

@@ -22,6 +22,7 @@ ENV STORAGE_PROVIDER=eds
 ENV TZ=Asia/Shanghai
 
 # Do not run the application as root inside the container.
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 RUN groupadd --system --gid 10001 app && \
     useradd --system --uid 10001 --gid app --home-dir /app --no-create-home app
 RUN mkdir -p /app/data/training-video-cache /app/data/backend-log-history && chown app:app /app/data/training-video-cache /app/data/backend-log-history

@@ -15,7 +15,7 @@ async function harness(options={}) {
  class Media extends EventTarget {
   currentTime=0;duration=100;readyState=1;paused=true;ended=false;seeking=false;playbackRate=1;
   pause(){if(!this.paused){this.paused=true;this.dispatchEvent(new Event('pause'));}}
-  async play(){this.paused=false;this.dispatchEvent(new Event('play'));this.dispatchEvent(new Event('playing'));}
+  async play(){if(options.mayPlay && !options.mayPlay())throw Error("NotAllowedError");this.paused=false;this.dispatchEvent(new Event('play'));this.dispatchEvent(new Event('playing'));}
  }
  const media=new Media(),doc=new EventTarget(),win=new EventTarget();doc.visibilityState='visible';
  const jsx=(type,props)=>{if(type==='VideoPlayer')props.ref.current=media;return {type,props};};
@@ -78,4 +78,43 @@ test('save failure is toasted once while recovery actions stay available',async(
  let fail=false;const h=await harness({send:async p=>{if(fail)throw Object.assign(Error('invalid'),{status:400});return {positionSeconds:p.position,completed:false};}});
  await h.media.play();await h.settle();fail=true;h.time(4000);h.media.currentTime=14;h.media.dispatchEvent(new Event('timeupdate'));await h.settle();await h.render();await h.render();
  assert.equal(h.toasts.length,1);assert.match(h.toasts[0],/invalid/);assert.doesNotMatch(h.text(),/invalid/);assert.match(h.text(),/重新同步进度/);h.dispose();
+});
+
+test('resume waits for server synchronization before playback so slow refresh cannot consume playback budget',async()=>{
+ let release,hold=false;
+ const h=await harness({send:async p=>{if(hold)await new Promise(r=>release=r);return {positionSeconds:p.position,completed:false};}});
+ hold=true;
+ await h.media.play();await h.settle();
+ assert.equal(h.media.paused,true);
+ h.time(10000);hold=false;release();await h.settle();await h.settle();
+ assert.equal(h.media.paused,false);
+ h.time(12000);h.media.currentTime=12;h.media.dispatchEvent(new Event('timeupdate'));await h.settle();
+ assert.equal(h.writes.at(-1).position,12);h.dispose();
+});
+
+test('backgrounding while synchronization is pending never auto-resumes playback',async()=>{
+ let release,hold=false;
+ const h=await harness({send:async p=>{if(hold)await new Promise(r=>release=r);return {positionSeconds:p.position,completed:false};}});
+ hold=true;await h.media.play();await h.settle();
+ h.doc.visibilityState='hidden';h.doc.dispatchEvent(new Event('visibilitychange'));
+ hold=false;release();await h.settle();assert.equal(h.media.paused,true);
+ await h.render();h.doc.visibilityState='visible';h.doc.dispatchEvent(new Event('visibilitychange'));
+ assert.match(h.toasts.at(-1),/后台/);await h.click('继续播放');assert.equal(h.media.paused,false);h.dispose();
+});
+
+test('disposing a player during synchronization never restarts its old video',async()=>{
+ let release,hold=false;
+ const h=await harness({send:async p=>{if(hold)await new Promise(r=>release=r);return {positionSeconds:p.position,completed:false};}});
+ hold=true;await h.media.play();await h.settle();assert.equal(h.media.paused,true);
+ h.dispose();hold=false;release();await h.settle();assert.equal(h.media.paused,true);
+});
+
+test('review: a manual retry after autoplay rejection should actually resume',async()=>{
+ let gesture=false;const h=await harness({mayPlay:()=>gesture});
+ gesture=true;await h.media.play();gesture=false;await h.settle();await h.render();
+ assert.equal(h.media.paused,true);
+ assert.match(h.toasts.at(-1),/点击继续播放/);
+ gesture=true;await h.media.play();gesture=false;await h.settle();
+ assert.equal(h.media.paused,false,'The second genuine user click must not be paused for another async play');
+ h.dispose();
 });

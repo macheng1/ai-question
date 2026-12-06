@@ -21,6 +21,8 @@ public class LearningClock {
      * Keep transport-delay time only for the same video, under the employee's shared row lock.
      * credited_at remains the last observation time: switching sources cannot spend old carry.
      * No per-request time bonus is granted, and idle/zero-progress reports reset the carry.
+     * Credit is partial: a report that advances further than the verifiable server time still
+     * earns that verifiable time instead of zero, so the total never exceeds real elapsed time.
      */
     public double creditVideo(long session, long video, double requested, double videoElapsed) {
         long employeeId = com.aiquestion.repository.RepositoryRows.one(persistence.findSessionEmployeeId(session));
@@ -31,15 +33,54 @@ public class LearningClock {
         double carry = sameVideo && row.get("video_carry_seconds") instanceof Number n ? n.doubleValue() : 0;
         double elapsed = Math.max(0, ((Number) row.get("elapsed")).doubleValue());
         double window = Math.max(0, videoElapsed);
-        // Preserve the recent-playback plausibility check, including its existing 1s tolerance.
-        // A seek cannot become effective time merely because an older baseline permits it.
-        boolean advancing = Double.isFinite(requested) && requested > 0 && requested <= window + carry + 1;
+        boolean advancing = Double.isFinite(requested) && requested > 0;
+        // 取员工计时和本视频保存间隔的较小值，防止把其他内容的学习时间算进来。
+        // 同一视频延迟到达的进度，可以使用此前保留的时间补记。
         double available = Math.min(elapsed, window) + carry;
         double credited = advancing ? Math.min(requested, available) : 0;
         // Two minutes covers the player's bounded timeout/retry queue; this is not idle credit.
         double remaining = advancing && sameVideo ? Math.min(120, Math.max(0, available - credited)) : 0;
         persistence.updateVideoClock(employeeId, key, remaining);
+        if (advancing && requested - credited > SHORT_CREDIT_LOG_SECONDS)
+            log.info("learning event=video_credit_short employee={} video={} requested={} credited={} window={} clockElapsed={} carry={}",
+                    employeeId, key, round(requested), round(credited), round(window), round(elapsed), round(carry));
         return credited;
+    }
+
+    /**
+     * Validate advancement separately from partial study-time credit. The caller holds the
+     * progress row lock and transaction; this employee lock remains held through both writes.
+     * Positive balance absorbs bounded transport jitter. Negative balance is a consumed,
+     * one-off event tolerance, not a fresh bonus on every request or playback restart.
+     */
+    public double validateVideoAdvance(long session, long video, double requested,
+                                      double videoElapsed, Double savedBalance) {
+        long employeeId = com.aiquestion.repository.RepositoryRows.one(persistence.findSessionEmployeeId(session));
+        persistence.initializeClock(employeeId);
+        var row = com.aiquestion.repository.RepositoryRows.one(persistence.lockClock(employeeId));
+        boolean active = (session + ":" + video).equals(row.get("video_key"));
+        double balance = savedBalance == null ? 0 : Math.max(-2, Math.min(120, savedBalance));
+        if (requested == 0) return Math.min(0, balance);
+        if (!Double.isFinite(requested) || requested < 0 || savedBalance == null || !active)
+            throw invalidVideoAdvance();
+        double elapsed = Math.max(0, ((Number) row.get("elapsed")).doubleValue());
+        double available = Math.min(120, Math.min(elapsed, Math.max(0, videoElapsed))) + balance;
+        if (requested > available + 2) throw invalidVideoAdvance();
+        return Math.min(120, available - requested);
+    }
+
+    private static com.aiquestion.common.BusinessException invalidVideoAdvance() {
+        return new com.aiquestion.common.BusinessException(com.aiquestion.common.ErrorCode.BAD_REQUEST,
+                "视频进度无法验证，请重新同步进度后按顺序观看");
+    }
+
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(LearningClock.class);
+
+    /** Diagnostics only: explains why a learner's study time is below the watched position. */
+    private static final double SHORT_CREDIT_LOG_SECONDS = 1;
+
+    private static double round(double value) {
+        return Math.round(value * 1000) / 1000.0;
     }
 
     private final LearningClockRepository persistence;
