@@ -5,12 +5,17 @@
     SELECT employee_id FROM candidate_learning_session WHERE id=#{sessionId}
   </select>
   <insert id="initializeClock">
-    INSERT IGNORE INTO learning_clock(employee_id) VALUES(#{employeeId})
+    <!-- Acquire an exclusive lock immediately; INSERT IGNORE takes a shared duplicate-key
+         lock and concurrent readers can deadlock when both upgrade it to FOR UPDATE. -->
+    INSERT INTO learning_clock(employee_id) VALUES(#{employeeId}) ON DUPLICATE KEY UPDATE employee_id=employee_id
   </insert>
   <select id="lockClock" resultType="java.util.LinkedHashMap">
-    SELECT GREATEST(0,TIMESTAMPDIFF(MICROSECOND,credited_at,CURRENT_TIMESTAMP(3))/1000000.0) elapsed FROM learning_clock WHERE employee_id=#{employeeId} FOR UPDATE
+    SELECT video_key,video_carry_seconds,GREATEST(0,TIMESTAMPDIFF(MICROSECOND,credited_at,CURRENT_TIMESTAMP(3))/1000000.0) elapsed FROM learning_clock WHERE employee_id=#{employeeId} FOR UPDATE
   </select>
   <update id="touchClock">
-    UPDATE learning_clock SET credited_at=CURRENT_TIMESTAMP(3) WHERE employee_id=#{employeeId}
+    UPDATE learning_clock SET credited_at=CURRENT_TIMESTAMP(3),video_key=NULL,video_carry_seconds=0 WHERE employee_id=#{employeeId}
+  </update>
+  <update id="updateVideoClock">
+    UPDATE learning_clock SET credited_at=CURRENT_TIMESTAMP(3),video_key=#{videoKey},video_carry_seconds=#{carrySeconds} WHERE employee_id=#{employeeId}
   </update>
 </mapper>

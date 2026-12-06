@@ -100,10 +100,17 @@ public class CandidateLearningService {
         double next = Math.max(previous, position);
         double elapsed = ((Number) saved.get("recent_elapsed")).doubleValue();
         double watched = saved.get("studied_seconds") instanceof Number n ? n.doubleValue() : 0;
-        double delta = saved.get("last_play_position") instanceof Number n ? position - n.doubleValue() : 0;
-        double requested = elapsed <= 15 && delta > 0 && delta <= elapsed + 1 ? Math.min(delta, elapsed) : 0;
-        watched += learningClock.credit(((Number) row.get("session_id")).longValue(), requested);
-        persistence.updateVideoProgress(next, done, watched, position, requestId, done, com.aiquestion.repository.RepositoryRows.nullableLong(row.get("session_id")), video);
+        boolean wasCompleted = com.aiquestion.repository.RepositoryRows.booleanValue(saved, "completed");
+        // A late request from an unfinished video must not reset the latest timing anchor.
+        if (!wasCompleted && position < previous)
+            return Map.of("positionSeconds", previous, "completed", false);
+        double lastPlay = saved.get("last_play_position") instanceof Number n ? n.doubleValue() : previous;
+        // Old/out-of-order positions must not reopen already credited segments while learning.
+        // Completed videos retain the existing ability to replay and accumulate real viewing time.
+        double anchor = wasCompleted ? lastPlay : Math.max(previous, lastPlay);
+        double requested = Math.max(0, position - anchor);
+        watched += learningClock.creditVideo(((Number) row.get("session_id")).longValue(), video, requested, elapsed);
+        persistence.updateVideoProgress(next, done, watched, wasCompleted ? position : next, requestId, done, com.aiquestion.repository.RepositoryRows.nullableLong(row.get("session_id")), video);
         return Map.of("positionSeconds", next, "completed", done);
     }
 

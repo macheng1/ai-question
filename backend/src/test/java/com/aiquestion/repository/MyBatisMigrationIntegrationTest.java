@@ -782,6 +782,156 @@ class MyBatisMigrationIntegrationTest {
     assertEquals(before,jdbc.queryForMap("SELECT studied_seconds,updated_at FROM candidate_video_progress WHERE video_id=?",video));
   }
 
+  // Actual MySQL + real clock: these tests catch loss at either accounting layer.
+  @Test void delayedVideoFinalSaveCreditsTwentySecondsAndRetryDoesNotChangeTime() throws Exception {
+    long training=createTraining(null,false);
+    long video=insert("INSERT INTO training_video(training_id,title,storage_path,content_type) VALUES(?,'延迟视频','private.mp4','video/mp4')",training);
+    String token=learning.learning(-training,"测试学员",phone).get("token").toString();
+    learning.progress(-training,video,token,0,20,false,"start");
+    ageVideoClock(video,20);
+    var result=learning.progress(-training,video,token,20,20,true,"finish");
+    assertEquals(true,result.get("completed"));
+    assertEquals(20,videoSeconds(video),0.01);
+    var before=jdbc.queryForMap("SELECT studied_seconds,updated_at FROM candidate_video_progress WHERE video_id=?",video);
+    learning.progress(-training,video,token,20,20,true,"finish");
+    assertEquals(before,jdbc.queryForMap("SELECT studied_seconds,updated_at FROM candidate_video_progress WHERE video_id=?",video));
+    assertDoesNotThrow(()->learning.requireComplete(-training,"测试学员",phone));
+  }
+
+  @Test void delayedVideoRequestFollowedByFastRequestKeepsBothSegments() throws Exception {
+    long training=createTraining(null,false);
+    long video=insert("INSERT INTO training_video(training_id,title,storage_path,content_type) VALUES(?,'抖动视频','private.mp4','video/mp4')",training);
+    String token=learning.learning(-training,"测试学员",phone).get("token").toString();
+    learning.progress(-training,video,token,0,100,false,"start");
+    ageVideoClock(video,4);
+    learning.progress(-training,video,token,2,100,false,"slow");
+    // The first request arrived two seconds late. Its successor is already in flight.
+    learning.progress(-training,video,token,4,100,false,"fast");
+    assertEquals(4,videoSeconds(video),0.01);
+    assertThrows(BusinessException.class,()->learning.progress(-training,video,token,100,100,true,"jump"));
+    assertEquals(4,videoSeconds(video),0.01);
+  }
+
+  @Test void videoPauseAndResumeDoNotTurnIdleTimeIntoStudyTime() throws Exception {
+    long training=createTraining(null,false), video=accountingVideo(training);
+    String token=learning.learning(-training,"测试学员",phone).get("token").toString();
+    learning.progress(-training,video,token,0,100,false,"start");
+    ageVideoClock(video,6);
+    learning.progress(-training,video,token,2,100,false,"slow");
+    learning.progress(-training,video,token,2,100,false,"pause");
+    ageVideoClock(video,600);
+    learning.progress(-training,video,token,2,100,false,"resume");
+    assertEquals(2,videoSeconds(video),0.01);
+    ageVideoClock(video,2);
+    learning.progress(-training,video,token,4,100,false,"playing");
+    assertEquals(4,videoSeconds(video),0.01);
+    // A large seek after an old baseline still must not earn time.
+    learning.progress(-training,video,token,90,100,false,"seek");
+    assertEquals(4,videoSeconds(video),0.01);
+  }
+
+  @Test void videoOutOfOrderPositionDoesNotReopenPreviouslyCreditedSegment() throws Exception {
+    long training=createTraining(null,false), video=accountingVideo(training);
+    String token=learning.learning(-training,"测试学员",phone).get("token").toString();
+    learning.progress(-training,video,token,0,100,false,"start");
+    ageVideoClock(video,4);
+    learning.progress(-training,video,token,4,100,false,"latest");
+    var before=jdbc.queryForMap("SELECT studied_seconds,updated_at,last_play_position FROM candidate_video_progress WHERE video_id=?",video);
+    learning.progress(-training,video,token,2,100,false,"older");
+    assertEquals(before,jdbc.queryForMap("SELECT studied_seconds,updated_at,last_play_position FROM candidate_video_progress WHERE video_id=?",video));
+    ageVideoClock(video,2);
+    learning.progress(-training,video,token,6,100,false,"new-position");
+    assertEquals(6,videoSeconds(video),0.01);
+  }
+
+  @Test void videoCarryCannotBeSpentByAnotherVideoOrByReading() throws Exception {
+    long training=createTraining(null,false), first=accountingVideo(training), second=accountingVideo(training);
+    long document=material(training);
+    String token=learning.learning(-training,"测试学员",phone).get("token").toString();
+    learning.progress(-training,first,token,0,100,false,"start");
+    ageVideoClock(first,6);
+    learning.progress(-training,first,token,2,100,false,"slow");
+    jdbc.update("UPDATE candidate_video_progress SET baseline_at=DATE_SUB(CURRENT_TIMESTAMP(3),INTERVAL 10 SECOND),updated_at=DATE_SUB(CURRENT_TIMESTAMP(3),INTERVAL 10 SECOND) WHERE video_id=?",second);
+    learning.progress(-training,second,token,4,100,false,"other-video");
+    assertTrue(videoSeconds(second)<0.5,"The other video cannot spend the first video's four seconds of carry");
+    // Build carry again, then initialize document reading, which shares the employee clock.
+    learning.progress(-training,first,token,2,100,false,"return");
+    ageVideoClock(first,6);
+    learning.progress(-training,first,token,4,100,false,"slow-again");
+    String heartbeat=reading.heartbeat(-training,document,1,token,null,0).get("heartbeatToken").toString();
+    jdbc.update("UPDATE candidate_material_progress SET last_seen=DATE_SUB(CURRENT_TIMESTAMP(3),INTERVAL 5 SECOND) WHERE material_id=?",document);
+    var read=reading.heartbeat(-training,document,1,token,heartbeat,5);
+    assertTrue(((Number)read.get("studiedSeconds")).doubleValue()<0.5);
+    learning.progress(-training,first,token,6,100,false,"after-reading");
+    assertTrue(videoSeconds(first)<4.5);
+  }
+
+  @Test void concurrentVideoRequestsShareOneEmployeeTimeBudget() throws Exception {
+    long training=createTraining(null,false), first=accountingVideo(training), second=accountingVideo(training);
+    String token=learning.learning(-training,"测试学员",phone).get("token").toString();
+    learning.progress(-training,first,token,0,100,false,"start-1");
+    learning.progress(-training,second,token,0,100,false,"start-2");
+    ageVideoClock(first,4); ageVideoClock(second,4);
+    var gate=new java.util.concurrent.CyclicBarrier(2);
+    var pool=java.util.concurrent.Executors.newFixedThreadPool(2);
+    try {
+      var a=pool.submit(()->{gate.await();return learning.progress(-training,first,token,4,100,false,"one");});
+      var b=pool.submit(()->{gate.await();return learning.progress(-training,second,token,4,100,false,"two");});
+      a.get(10,java.util.concurrent.TimeUnit.SECONDS);b.get(10,java.util.concurrent.TimeUnit.SECONDS);
+      assertTrue(videoSeconds(first)+videoSeconds(second)<=4.5,"Two windows cannot each claim the same four seconds");
+    } finally {pool.shutdownNow();}
+  }
+
+  @Test void concurrentVideoRetriesCreditOnce() throws Exception {
+    long training=createTraining(null,false), video=accountingVideo(training);
+    String token=learning.learning(-training,"测试学员",phone).get("token").toString();
+    learning.progress(-training,video,token,0,100,false,"start");ageVideoClock(video,20);
+    var gate=new java.util.concurrent.CyclicBarrier(2);
+    var pool=java.util.concurrent.Executors.newFixedThreadPool(2);
+    try {
+      java.util.concurrent.Callable<Map<String,Object>> call=()->{gate.await();return learning.progress(-training,video,token,20,100,false,"same-request");};
+      var a=pool.submit(call);var b=pool.submit(call);
+      assertEquals(a.get(10,java.util.concurrent.TimeUnit.SECONDS),b.get(10,java.util.concurrent.TimeUnit.SECONDS));
+      assertEquals(20,videoSeconds(video),0.01);
+    } finally {pool.shutdownNow();}
+  }
+
+  @Test void videoLongTimeoutCarryIsBoundedAndDoesNotGrantUnlimitedCredit() throws Exception {
+    long training=createTraining(null,false), video=accountingVideo(training);
+    String token=learning.learning(-training,"测试学员",phone).get("token").toString();
+    learning.progress(-training,video,token,0,1000,false,"start");ageVideoClock(video,600);
+    learning.progress(-training,video,token,2,1000,false,"very-late");
+    assertEquals(2,videoSeconds(video),0.01);
+    learning.progress(-training,video,token,122,1000,false,"queued");
+    assertEquals(122,videoSeconds(video),0.01);
+    learning.progress(-training,video,token,242,1000,false,"beyond-budget");
+    assertEquals(122,videoSeconds(video),0.01);
+  }
+
+  @Test void completedVideoReplayKeepsCompletionAndCountsOnlyPlaybackNotSeek() throws Exception {
+    long training=createTraining(null,false), video=accountingVideo(training);
+    String token=learning.learning(-training,"测试学员",phone).get("token").toString();
+    learning.progress(-training,video,token,0,20,false,"start");ageVideoClock(video,20);
+    learning.progress(-training,video,token,20,20,true,"finish");
+    learning.progress(-training,video,token,0,20,false,"replay");ageVideoClock(video,2);
+    var replay=learning.progress(-training,video,token,2,20,false,"replay-playing");
+    assertEquals(true,replay.get("completed"));assertEquals(22,videoSeconds(video),0.01);
+    learning.progress(-training,video,token,18,20,false,"replay-seek");
+    assertEquals(22,videoSeconds(video),0.01);
+  }
+
+  private long accountingVideo(long training) {
+    return insert("INSERT INTO training_video(training_id,title,storage_path,content_type) VALUES(?,'计时测试视频','private.mp4','video/mp4')",training);
+  }
+
+  private void ageVideoClock(long video,int seconds) {
+    jdbc.update("UPDATE candidate_video_progress SET baseline_at=TIMESTAMPADD(SECOND,?,baseline_at),updated_at=TIMESTAMPADD(SECOND,?,CURRENT_TIMESTAMP(3)) WHERE video_id=?",-seconds,-seconds,video);
+    jdbc.update("UPDATE learning_clock SET credited_at=TIMESTAMPADD(SECOND,?,CURRENT_TIMESTAMP(3)) WHERE employee_id=?",-seconds,employee);
+  }
+  private double videoSeconds(long video) {
+    return jdbc.queryForObject("SELECT studied_seconds FROM candidate_video_progress WHERE video_id=?",Double.class,video);
+  }
+
   @Test void randomExamSnapshotsQuestionsOnceAndResumesSameAttempt() throws Exception {
     long exam = createExam();
     long paper = jdbc.queryForObject("SELECT paper_id FROM assessment_task WHERE id=?", Long.class, exam);
@@ -1181,7 +1331,7 @@ class MyBatisMigrationIntegrationTest {
     assertEquals(assigned, jdbc.queryForObject("SELECT assigned_at FROM training_audience WHERE training_id=? AND employee_id=?", Object.class, training, employee));
   }
 
-  @Test void originalTrainingIsEligibleButOtherTrainingAndDeletedBindingAreExcluded() throws Exception {
+  @Test void originalTrainingIsEligibleOtherTrainingExcludedAndUnusedDeletionReleasesBinding() throws Exception {
     long exam = createExam();
     long first = createTraining(exam, true);
     var own = json.readTree(mvc.perform(get("/management/trainings/audience-eligibility")
@@ -1191,7 +1341,6 @@ class MyBatisMigrationIntegrationTest {
     long nextExam = samePaperExam(exam);
     mvc.perform(get("/management/trainings/audience-eligibility").param("assessmentId", "" + nextExam)
         .param("trainingId", "999999999").header("Authorization", authorization)).andExpect(status().isNotFound());
-    trainings.delete(first, owner);
     var excluded = json.readTree(mvc.perform(get("/management/trainings/audience-eligibility")
         .param("assessmentId", "" + nextExam).header("Authorization", authorization))
         .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).path("data");
@@ -1199,6 +1348,15 @@ class MyBatisMigrationIntegrationTest {
     mvc.perform(post("/management/trainings").header("Authorization", authorization)
         .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(trainingCommand(nextExam, true))))
         .andExpect(status().isBadRequest());
+    // Draft/pre-start deletion now intentionally releases an unused binding (dcd1a12).
+    trainings.delete(first, owner);
+    var released = json.readTree(mvc.perform(get("/management/trainings/audience-eligibility")
+        .param("assessmentId", "" + nextExam).header("Authorization", authorization))
+        .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).path("data");
+    assertEquals(0,released.size());
+    mvc.perform(post("/management/trainings").header("Authorization", authorization)
+        .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(trainingCommand(nextExam, true))))
+        .andExpect(status().isOk());
   }
 
   @Test void departmentScopeExcludesBoundLearnerAndAutomaticallyAssignsNewLearnerOnlyOnce() throws Exception {

@@ -47,11 +47,15 @@ services:
       ALIYUN_OSS_ENDPOINT: ${ALIYUN_OSS_ENDPOINT:-oss-cn-hangzhou.aliyuncs.com}
       ALIYUN_OSS_BUCKET: ${ALIYUN_OSS_BUCKET:-}
       ALIYUN_OSS_REGION: ${ALIYUN_OSS_REGION:-oss-cn-hangzhou}
+      MAINTENANCE_LOGS_ARCHIVE_DIRECTORY: /app/data/backend-log-history
+      MAINTENANCE_LOGS_ARCHIVE_RETENTION_DAYS: ${MAINTENANCE_LOGS_ARCHIVE_RETENTION_DAYS:-7}
+      MAINTENANCE_LOGS_ARCHIVE_MAX_BYTES: ${MAINTENANCE_LOGS_ARCHIVE_MAX_BYTES:-2147483648}
     volumes:
       # 同一个 Compose 项目重建后端容器时复用此卷。
       - type: volume
         source: training-video-cache
         target: *video_cache_directory
+      - backend-log-history:/app/data/backend-log-history
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
@@ -73,3 +77,4 @@ services:
 
 volumes:
   training-video-cache:
+  backend-log-history:

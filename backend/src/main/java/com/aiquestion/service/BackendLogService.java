@@ -31,6 +31,9 @@ public class BackendLogService {
  private long retainedChars;
  private static final long MAX_RETAINED_CHARS=8L*1024*1024;
  private AppenderBase<ILoggingEvent> appender;
+ private BackendLogArchive archive;
+ @org.springframework.beans.factory.annotation.Autowired
+ public void setArchive(BackendLogArchive archive) {this.archive=archive;}
  private static final Pattern SECRET=Pattern.compile("(?i)(password|passwd|secret|authorization|access.?key|token|ticket|signature|credential)");
  private static final Pattern JWT=Pattern.compile("eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+");
  public BackendLogService(@Value("${maintenance.logs.capacity:2000}") int capacity,
@@ -62,6 +65,7 @@ public class BackendLogService {
   }
   String trace=safe(event.getMDCPropertyMap().getOrDefault("traceId",BackendLogContext.trace()));
   entries.addLast(new Owned(owner,new Entry(++sequence,event.getTimeStamp(),event.getLevel().toString(),event.getLoggerName(),trace,safe(message),null)));
+  if(archive!=null)archive.offer(owner,entries.peekLast().entry);
   retainedChars+=weight(entries.peekLast().entry);
   prune();
  }
@@ -70,6 +74,7 @@ public class BackendLogService {
   String message=detail.method()+" "+detail.uri()+" status="+detail.status()+" durationMs="+detail.durationMs();
   entries.addLast(new Owned(owner,new Entry(++sequence,System.currentTimeMillis(),detail.status()>=500 || !detail.failure().isEmpty()?"ERROR":"INFO",
       "com.aiquestion.http",safe(trace),message,detail)));
+  if(archive!=null)archive.offer(owner,entries.peekLast().entry);
   retainedChars+=weight(entries.peekLast().entry);
   prune();
  }
