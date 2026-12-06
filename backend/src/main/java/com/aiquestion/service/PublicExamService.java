@@ -20,10 +20,13 @@ public class PublicExamService {
 
     private final PublicExamRepository persistence;
 
-    public PublicExamService(PublicExamRepository persistence, AssessmentRosterService assessmentRosterService, CandidateLearningService candidateLearningService) {
+    private final PreOnboardingResultService preOnboardingResults;
+
+    public PublicExamService(PublicExamRepository persistence, AssessmentRosterService assessmentRosterService, CandidateLearningService candidateLearningService, PreOnboardingResultService preOnboardingResults) {
         this.persistence = persistence;
         this.assessmentRosterService = assessmentRosterService;
         this.candidateLearningService = candidateLearningService;
+        this.preOnboardingResults = preOnboardingResults;
     }
 
     public ApiResponse<Map<String, Object>> get(Long id, boolean revealAnswers, Long attemptId) {
@@ -245,6 +248,10 @@ public class PublicExamService {
         BigDecimal pass = new BigDecimal(String.valueOf(attempt.get("pass_score")));
         boolean passed = score.compareTo(pass) >= 0;
         persistence.submitAttempt(score, passed, attemptId);
+        Object employeeId = attempt.get("employee_id");
+        if (employeeId instanceof Number employee) {
+            preOnboardingResults.onExamSubmitted(employee.longValue(), ((Number) attempt.get("task_id")).longValue());
+        }
         int attemptNo = ((Number) attempt.get("attempt_no")).intValue();
         int configuredMaxAttempts = maxAttempts(attempt);
         Map<String, Object> result = new HashMap<>(16);

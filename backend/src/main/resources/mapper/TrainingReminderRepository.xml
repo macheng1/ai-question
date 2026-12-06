@@ -18,7 +18,7 @@ AND (a.status='PENDING_REVIEW' OR (a.status='SUBMITTED' AND a.passed=TRUE))
     SELECT e.id,e.name,e.email,a.department_name,
 (SELECT MAX(r.sent_at) FROM training_reminder_delivery r WHERE r.training_id=a.training_id AND r.employee_id=e.id AND r.status='SENT') last_sent_at
 FROM training_audience a JOIN organization_employee e ON e.id=a.employee_id
-WHERE a.training_id=#{trainingId} AND e.created_by=#{ownerId} AND e.status='ACTIVE'
+WHERE a.training_id=#{trainingId} AND e.created_by=#{ownerId} AND e.status IN ('ACTIVE','PRE_ONBOARDING')
 ORDER BY e.id
 
   </select>

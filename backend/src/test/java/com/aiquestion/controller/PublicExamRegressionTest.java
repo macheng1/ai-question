@@ -13,7 +13,7 @@ class PublicExamRegressionTest {
     private final PublicExamRepository repository = mock(PublicExamRepository.class);
     private final AssessmentRosterService roster = mock(AssessmentRosterService.class);
     private final CandidateLearningService learning = mock(CandidateLearningService.class);
-    private final PublicExamService service = new PublicExamService(repository, roster, learning);
+    private final PublicExamService service = new PublicExamService(repository, roster, learning, mock(PreOnboardingResultService.class));
 
     private void attempt(String status) {
         when(repository.findAttemptIdentity(1L)).thenReturn(List.of(Map.of("task_id", 2L, "employee_id", 7L)));

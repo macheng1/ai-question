@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.aiquestion.repository.PreOnboardingResultRepository">
+  <select id="findEmployee" resultType="java.util.LinkedHashMap">
+    SELECT e.id,e.created_by enterpriseId,e.name,e.phone,e.status,COALESCE(x.batch_code,'') batchCode,COALESCE(x.external_user_id,'') externalUserId
+    FROM organization_employee e LEFT JOIN pre_onboarding_batch_item x ON x.employee_id=e.id
+    WHERE e.id=#{employeeId} AND e.status='PRE_ONBOARDING' ORDER BY x.id DESC LIMIT 1
+  </select>
+  <select id="findRequiredExamIds" resultType="java.util.LinkedHashMap">
+    SELECT DISTINCT t.assessment_id taskId
+    FROM training t JOIN training_audience a ON a.training_id=t.id
+    WHERE a.employee_id=#{employeeId} AND t.requirement_type='REQUIRED' AND t.category='ONBOARDING' AND t.assessment_id IS NOT NULL
+  </select>
+  <select id="findExamResults" resultType="java.util.LinkedHashMap">
+    SELECT a.status,a.passed,a.attempt_no attemptNo,a.submitted_at submittedAt
+    FROM assessment_attempt a JOIN assessment_participant p ON p.id=a.participant_id
+    WHERE p.task_id=#{taskId} AND p.employee_id=#{employeeId} AND a.status='SUBMITTED'
+    ORDER BY a.attempt_no DESC LIMIT 1
+  </select>
+  <insert id="insertCallbackTask">
+    INSERT INTO pre_onboarding_callback_task(enterprise_id,employee_id,batch_code,request_id,result,payload_json,next_retry_at) VALUES(#{enterpriseId},#{employeeId},#{batchCode},#{requestId},#{result},CAST(#{payload} AS JSON),CURRENT_TIMESTAMP(3))
+  </insert>
+</mapper>

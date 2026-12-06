@@ -64,7 +64,7 @@
     INSERT INTO assessment_answer(attempt_id,question_id,answer_text,correct_answer,is_correct,score,answered_at) VALUES(#{attemptId},#{questionId},#{answer},#{correctAnswer},#{correct},#{score},CURRENT_TIMESTAMP(3)) ON DUPLICATE KEY UPDATE answer_text=VALUES(answer_text),correct_answer=VALUES(correct_answer),is_correct=VALUES(is_correct),score=VALUES(score),answered_at=CURRENT_TIMESTAMP(3)
   </insert>
   <select id="findAttemptForSubmission" resultType="java.util.LinkedHashMap">
-    SELECT a.task_id,a.participant_id,<include refid="employeeAttemptOrdinal"/> attempt_no,(<include refid="employeeAttemptCount"/>) attemptCount,t.paper_id,t.allow_retake allowRetake,t.max_attempts maxAttempts,p.total_score,p.pass_score FROM assessment_attempt a JOIN assessment_participant ap ON ap.id=a.participant_id JOIN assessment_task t ON t.id=a.task_id JOIN test_paper p ON p.id=t.paper_id WHERE a.id=#{attemptId}
+    SELECT a.task_id,a.participant_id,p.employee_id,<include refid="employeeAttemptOrdinal"/> attempt_no,(<include refid="employeeAttemptCount"/>) attemptCount,t.paper_id,t.allow_retake allowRetake,t.max_attempts maxAttempts,p.total_score,p.pass_score FROM assessment_attempt a JOIN assessment_participant ap ON ap.id=a.participant_id JOIN assessment_task t ON t.id=a.task_id JOIN test_paper p ON p.id=t.paper_id WHERE a.id=#{attemptId}
   </select>
   <select id="countAttemptQuestions" resultType="java.lang.Integer">
     SELECT COUNT(*) FROM assessment_attempt_question WHERE attempt_id=#{attemptId}

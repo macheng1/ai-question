@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.aiquestion.repository.PreOnboardingIntegrationRepository">
+  <select id="findEnterpriseConfig" resultType="java.util.LinkedHashMap">
+    SELECT id,name FROM organization_department WHERE created_by=#{enterpriseId} AND status='ACTIVE' AND name='待入职' ORDER BY id LIMIT 2
+  </select>
+  <select id="findBatchByCode" resultType="java.util.LinkedHashMap">
+    SELECT id,batch_code batchCode FROM pre_onboarding_batch WHERE enterprise_id=#{enterpriseId} AND batch_code=#{batchCode}
+  </select>
+  <select id="nextMonthlySequence" resultType="java.lang.Integer">
+    SELECT COALESCE(MAX(CAST(RIGHT(batch_code,3) AS UNSIGNED)),0)+1 AS next_sequence FROM pre_onboarding_batch WHERE enterprise_id=#{enterpriseId} AND batch_code LIKE CONCAT(#{prefix},'%') FOR UPDATE
+  </select>
+  <insert id="insertBatch" useGeneratedKeys="true" keyProperty="generated.id" keyColumn="id">
+    INSERT INTO pre_onboarding_batch(enterprise_id,source_system,batch_code,total_count) VALUES(#{enterpriseId},#{sourceSystem},#{batchCode},#{total})
+  </insert>
+  <update id="updateBatchCounts">UPDATE pre_onboarding_batch SET created_count=#{created},updated_count=#{updated},failed_count=#{failed} WHERE id=#{batchId}</update>
+  <update id="completeBatch">UPDATE pre_onboarding_batch SET status=#{status},completed_at=CURRENT_TIMESTAMP(3) WHERE id=#{batchId}</update>
+  <select id="findExternalIdentity" resultType="java.util.LinkedHashMap">
+    SELECT local_id employeeId FROM organization_external_identity WHERE enterprise_id=#{enterpriseId} AND source_system=#{sourceSystem} AND entity_type='EMPLOYEE' AND external_id=#{externalUserId}
+  </select>
+  <select id="findEmployeeByPhone" resultType="java.util.LinkedHashMap">
+    SELECT id,name,phone,status,department_id departmentId FROM organization_employee WHERE phone=#{phone} LIMIT 2
+  </select>
+  <insert id="insertExternalIdentity">INSERT INTO organization_external_identity(enterprise_id,source_system,entity_type,external_id,local_id,last_synced_at) VALUES(#{enterpriseId},#{sourceSystem},'EMPLOYEE',#{externalUserId},#{employeeId},CURRENT_TIMESTAMP(3))</insert>
+  <insert id="insertBatchItem">
+    INSERT INTO pre_onboarding_batch_item(batch_id,employee_id,external_user_id,name,phone,result,error_code,error_message) VALUES(#{batchId},#{employeeId},#{externalUserId},#{name},#{phone},#{result},#{errorCode},#{errorMessage})
+  </insert>
+  <insert id="insertEmployee" useGeneratedKeys="true" keyProperty="generated.id" keyColumn="id">
+    INSERT INTO organization_employee(created_by,department_id,name,phone,status,data_source) VALUES(#{enterpriseId},#{departmentId},#{name},#{phone},#{status},#{dataSource})
+  </insert>
+  <update id="updateEmployee">UPDATE organization_employee SET name=#{name},phone=#{phone},status=#{status},department_id=#{departmentId} WHERE id=#{employeeId}</update>
+  <insert id="insertCallbackTask">
+    INSERT INTO pre_onboarding_callback_task(enterprise_id,employee_id,batch_code,request_id,result,payload_json,next_retry_at) VALUES(#{enterpriseId},#{employeeId},#{batchCode},#{requestId},#{result},CAST(#{payload} AS JSON),CURRENT_TIMESTAMP(3))
+  </insert>
+  <select id="findPendingCallbacks" resultType="java.util.LinkedHashMap">
+    SELECT id,request_id requestId,payload_json payload,retry_count retryCount FROM pre_onboarding_callback_task WHERE status='PENDING' AND (next_retry_at IS NULL OR next_retry_at&lt;=CURRENT_TIMESTAMP(3)) ORDER BY id LIMIT #{limit}
+  </select>
+  <update id="markCallbackSent">UPDATE pre_onboarding_callback_task SET status='SENT',sent_at=CURRENT_TIMESTAMP(3) WHERE id=#{id} AND status='PENDING'</update>
+  <update id="markCallbackRetry">UPDATE pre_onboarding_callback_task SET status=CASE WHEN #{retryCount}&gt;=5 THEN 'FAILED' ELSE 'PENDING' END,retry_count=#{retryCount},last_error=#{error},next_retry_at=DATE_ADD(CURRENT_TIMESTAMP(3), INTERVAL CASE #{retryCount} WHEN 1 THEN 1 WHEN 2 THEN 5 WHEN 3 THEN 30 WHEN 4 THEN 120 ELSE 1440 END MINUTE) WHERE id=#{id} AND status='PENDING'</update>
+</mapper>

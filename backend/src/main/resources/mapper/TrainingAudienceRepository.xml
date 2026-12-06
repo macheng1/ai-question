@@ -20,7 +20,7 @@
     SELECT COUNT(*) FROM assessment_participant p JOIN training t ON t.assessment_id=p.task_id WHERE t.id=#{trainingId} AND EXISTS (SELECT 1 FROM training_audience r WHERE r.training_id=t.id AND r.employee_id=p.employee_id)
   </select>
   <select id="findActiveEmployees" resultType="java.util.LinkedHashMap">
-    SELECT e.id,e.name,e.phone,e.department_id,d.name department_name FROM organization_employee e JOIN organization_department d ON d.id=e.department_id AND d.created_by=e.created_by WHERE e.created_by=#{ownerId} AND e.status='ACTIVE' AND d.status='ACTIVE'
+    SELECT e.id,e.name,e.phone,e.department_id,d.name department_name FROM organization_employee e JOIN organization_department d ON d.id=e.department_id AND d.created_by=e.created_by WHERE e.created_by=#{ownerId} AND e.status IN ('ACTIVE','PRE_ONBOARDING') AND d.status='ACTIVE'
   </select>
   <select id="findActiveDepartmentIds" resultType="java.lang.Long">
     SELECT id FROM organization_department WHERE created_by=#{ownerId} AND status='ACTIVE'
@@ -48,13 +48,13 @@
   </select>
   <select id="isActiveExamEmployee" resultType="boolean">
     SELECT EXISTS (SELECT 1 FROM organization_employee e JOIN assessment_task t ON t.created_by=e.created_by
-      WHERE t.id=#{taskId} AND e.id=#{employeeId} AND e.status='ACTIVE')
+      WHERE t.id=#{taskId} AND e.id=#{employeeId} AND e.status IN ('ACTIVE','PRE_ONBOARDING'))
   </select>
   <select id="findActiveEntryEmployee" resultType="java.lang.Long">
     SELECT e.id FROM organization_employee e
     JOIN <choose><when test="examTask">assessment_task</when><otherwise>training</otherwise></choose> t
       ON t.created_by=e.created_by
-    WHERE t.id=#{entryId} AND e.status='ACTIVE' AND e.name=#{name} AND e.phone=#{phone}
+    WHERE t.id=#{entryId} AND e.status IN ('ACTIVE','PRE_ONBOARDING') AND e.name=#{name} AND e.phone=#{phone}
   </select>
   <select id="countEndedTrainings" resultType="java.lang.Integer">
     SELECT COUNT(*) FROM training WHERE id=#{trainingId} AND end_at&lt;=CURRENT_TIMESTAMP(3)
