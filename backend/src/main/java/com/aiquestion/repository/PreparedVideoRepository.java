@@ -10,11 +10,15 @@ public interface PreparedVideoRepository {
         @org.apache.ibatis.annotations.AutomapConstructor
         public Ticket {}
 
+        public boolean cleaning() {
+            return "DELETING".equals(phase) || "ABORTING".equals(phase);
+        }
+
         public Ticket(String id, long owner, String name, long size, String key, String phase, long expires) {
             this(id, owner, name, size, key, phase, expires, 8 * 1024 * 1024);
         }
     }
-    void attach(@Param("id") String id, @Param("upload") String upload);
+    int attach(@Param("id") String id, @Param("upload") String upload);
     String multipartId(@Param("id") String id);
     Long lockOwner(@Param("owner") long owner);
     int pendingCount(@Param("owner") long owner);

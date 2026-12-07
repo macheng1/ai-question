@@ -27,13 +27,11 @@ public class AssessmentTaskService {
   }
 
   public PageResult<AssessmentTask> page(PageQuery q, LocalDateTime startAt, LocalDateTime endAt) {
-    syncExpiredStatuses();
     return PageResult.of(
         repository.findPage(q, startAt, endAt), repository.count(q, startAt, endAt), q);
   }
 
   public AssessmentTask get(Long id) {
-    syncExpiredStatuses();
     var t = repository.findById(id);
     if (t == null || !ManagementAccess.userId().equals(t.getCreatedBy())) {
       throw new BusinessException(ErrorCode.NOT_FOUND, "考试任务不存在");
@@ -42,7 +40,7 @@ public class AssessmentTaskService {
     return t;
   }
 
-  /** 定时同步过期考试，列表查询也会主动触发一次，避免依赖页面刷新时间。 */
+  /** 定时同步过期考试落库；查询展示层已按 end_at 实时计算 ENDED，避免在读写请求里触发全表 UPDATE。 */
   @Scheduled(fixedDelayString = "${aiquestion.assessment.status-sync-delay-ms:30000}")
   public void syncExpiredStatuses() {
     repository.markExpiredAsEnded();
@@ -138,9 +136,12 @@ public class AssessmentTaskService {
     return "STARTED";
   }
 
+  @org.springframework.transaction.annotation.Transactional(
+      isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
   public AssessmentTask updateStatus(Long id, String status) {
+    if (roster != null) roster.lockTask(id);
     get(id);
-    if (!status.matches("DRAFT|PUBLISHED|STARTED|ENDED|DISABLED")) {
+    if (status == null || !status.matches("DRAFT|PUBLISHED|STARTED|ENDED|DISABLED")) {
       throw new BusinessException(ErrorCode.BAD_REQUEST, "考试任务状态不合法");
     }
     repository.updateStatus(id, status);
@@ -175,7 +176,10 @@ public class AssessmentTaskService {
     return roster.roster(id);
   }
 
+  @org.springframework.transaction.annotation.Transactional(
+      isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
   public void delete(Long id) {
+    if (roster != null) roster.lockTask(id);
     get(id);
     if (repository.countTrainingReferences(id) > 0)
       throw new BusinessException(ErrorCode.BAD_REQUEST, "该考试已关联培训，请先解除关联");

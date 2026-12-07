@@ -9,7 +9,7 @@ import org.apache.ibatis.annotations.Param;
 @Mapper
 public interface TrainingLogRepository {
   List<Long> countTrainingUnits(@Param("videoTrainingId") Long videoTrainingId, @Param("materialTrainingId") Long materialTrainingId);
-  List<Map<String, Object>> findCandidateCompletion(@Param("trainingId") Long trainingId);
+  List<Map<String, Object>> findCandidateCompletion(@Param("trainingId") Long trainingId, @Param("employeeId") Long employeeId);
   List<Map<String, Object>> findLearningSessions(@Param("trainingId") Long trainingId);
   List<Map<String, Object>> findVideoLogs(@Param("trainingId") Long trainingId, @Param("sessionTrainingId") Long sessionTrainingId);
   List<Map<String, Object>> findMaterialLogs(@Param("trainingId") Long trainingId, @Param("sessionTrainingId") Long sessionTrainingId);

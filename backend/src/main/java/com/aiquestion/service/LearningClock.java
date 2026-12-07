@@ -47,6 +47,33 @@ public class LearningClock {
         return credited;
     }
 
+    public record VideoProgressAccounting(double balance, double credited) {}
+
+    /**
+     * Validate video advancement and credit effective study time under a single employee clock lock.
+     */
+    public VideoProgressAccounting recordVideoProgress(long session, long video, double requested,
+                                                       double videoElapsed, Double savedBalance) {
+        long employeeId = com.aiquestion.repository.RepositoryRows.one(persistence.findSessionEmployeeId(session));
+        persistence.initializeClock(employeeId);
+        var row = com.aiquestion.repository.RepositoryRows.one(persistence.lockClock(employeeId));
+        String key = session + ":" + video;
+        boolean sameVideo = key.equals(row.get("video_key"));
+        double elapsed = Math.max(0, ((Number) row.get("elapsed")).doubleValue());
+        double window = Math.max(0, videoElapsed);
+        double balance = computeValidatedBalance(requested, elapsed, window, savedBalance, sameVideo);
+        double carry = sameVideo && row.get("video_carry_seconds") instanceof Number n ? n.doubleValue() : 0;
+        boolean advancing = Double.isFinite(requested) && requested > 0;
+        double available = Math.min(elapsed, window) + carry;
+        double credited = advancing ? Math.min(requested, available) : 0;
+        double remaining = advancing && sameVideo ? Math.min(120, Math.max(0, available - credited)) : 0;
+        persistence.updateVideoClock(employeeId, key, remaining);
+        if (advancing && requested - credited > SHORT_CREDIT_LOG_SECONDS)
+            log.info("learning event=video_credit_short employee={} video={} requested={} credited={} window={} clockElapsed={} carry={}",
+                    employeeId, key, round(requested), round(credited), round(window), round(elapsed), round(carry));
+        return new VideoProgressAccounting(balance, credited);
+    }
+
     /**
      * Validate advancement separately from partial study-time credit. The caller holds the
      * progress row lock and transaction; this employee lock remains held through both writes.
@@ -59,12 +86,17 @@ public class LearningClock {
         persistence.initializeClock(employeeId);
         var row = com.aiquestion.repository.RepositoryRows.one(persistence.lockClock(employeeId));
         boolean active = (session + ":" + video).equals(row.get("video_key"));
+        double elapsed = Math.max(0, ((Number) row.get("elapsed")).doubleValue());
+        return computeValidatedBalance(requested, elapsed, Math.max(0, videoElapsed), savedBalance, active);
+    }
+
+    private static double computeValidatedBalance(double requested, double elapsed, double window,
+                                                  Double savedBalance, boolean active) {
         double balance = savedBalance == null ? 0 : Math.max(-2, Math.min(120, savedBalance));
         if (requested == 0) return Math.min(0, balance);
         if (!Double.isFinite(requested) || requested < 0 || savedBalance == null || !active)
             throw invalidVideoAdvance();
-        double elapsed = Math.max(0, ((Number) row.get("elapsed")).doubleValue());
-        double available = Math.min(120, Math.min(elapsed, Math.max(0, videoElapsed))) + balance;
+        double available = Math.min(120, Math.min(elapsed, window)) + balance;
         if (requested > available + 2) throw invalidVideoAdvance();
         return Math.min(120, available - requested);
     }

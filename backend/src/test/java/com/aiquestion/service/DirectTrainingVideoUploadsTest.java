@@ -8,6 +8,9 @@ import com.aiquestion.storage.VideoMultipartStorage;
 import com.aiquestion.storage.VideoMultipartStorage.Part;
 import java.io.ByteArrayInputStream;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -33,6 +36,14 @@ class DirectTrainingVideoUploadsTest {
         when(storage.videoMultipart(REFERENCE)).thenReturn(provider);
         when(provider.beginVideo(KEY, "video/mp4")).thenReturn("upload");
         doAnswer(i -> { row.set(i.getArgument(0)); return null; }).when(tickets).reserve(any());
+        when(tickets.attach(anyString(), eq("upload"))).thenReturn(1);
+        doAnswer(i -> {
+            Ticket old = row.get();
+            row.set(new Ticket(old.id(), old.owner(), old.name(), old.size(), old.key(), i.getArgument(1),
+                    i.getArgument(2), old.partSize()));
+            return null;
+        }).when(tickets).advance(anyString(), anyString(), anyLong());
+        doAnswer(i -> { row.set(null); return null; }).when(tickets).remove(anyString());
         id = service.create(2, "demo.mp4", HEADER.length).id();
         verify(tickets).attach(id, "upload");
         when(tickets.multipartId(id)).thenReturn("upload");
@@ -66,7 +77,7 @@ class DirectTrainingVideoUploadsTest {
                 () -> service.put(2, id, 0, 12, new ByteArrayInputStream(HEADER)));
     }
 
-    @Test void validatesStoredSizeAndHeaderAndCanRecoverAfterLostCompletionResponse() throws Exception {
+    @Test void validatesStoredSizeAndHeaderBeforeMarkingReady() throws Exception {
         var parts = List.of(new Part(1, 12, "etag"));
         when(provider.videoParts(KEY, "upload")).thenReturn(parts);
         when(provider.videoLength(KEY)).thenReturn(15L, 12L, 12L);
@@ -74,10 +85,82 @@ class DirectTrainingVideoUploadsTest {
         when(provider.videoHeader(KEY)).thenReturn(new byte[12], HEADER);
         assertThrows(BusinessException.class, () -> service.complete(2, id));
         assertThrows(BusinessException.class, () -> service.complete(2, id));
-        verify(tickets, never()).advance(anyString(), anyString(), anyLong());
+        assertEquals("VERIFYING", row.get().phase());
         service.complete(2, id);
         verify(provider, times(1)).finishVideo(KEY, "upload", parts);
         verify(tickets).advance(eq(id), eq("READY"), anyLong());
+    }
+
+    @Test void lostCompletionResponseCanBeRetriedAfterTheProviderCreatedTheObject() throws Exception {
+        var parts = List.of(new Part(1, 12, "etag"));
+        when(provider.videoExists(KEY)).thenReturn(false, true);
+        when(provider.videoParts(KEY, "upload")).thenReturn(parts);
+        doThrow(new com.aliyun.oss.ClientException("lost response")).when(provider).finishVideo(KEY, "upload", parts);
+        when(provider.videoLength(KEY)).thenReturn(12L);
+        when(provider.videoHeader(KEY)).thenReturn(HEADER);
+        assertThrows(com.aliyun.oss.ClientException.class, () -> service.complete(2, id));
+        assertEquals("DIRECT", row.get().phase());
+        service.complete(2, id);
+        assertEquals("READY", row.get().phase());
+        verify(provider).finishVideo(KEY, "upload", parts);
+    }
+
+    @Test void anotherInstanceCanFinishWhileFirstVerifierWaitsWithoutMergingTwice() throws Exception {
+        var parts = List.of(new Part(1, 12, "etag"));
+        when(provider.videoParts(KEY, "upload")).thenReturn(parts);
+        when(provider.videoLength(KEY)).thenReturn(12L);
+        var verifying = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        when(provider.videoHeader(KEY)).thenAnswer(i -> {
+            verifying.countDown();
+            assertTrue(release.await(5, TimeUnit.SECONDS));
+            return HEADER;
+        }).thenReturn(HEADER);
+        var other = new DirectTrainingVideoUploads(tickets, storage, transaction, true);
+        var executor = Executors.newSingleThreadExecutor();
+        try {
+            var first = executor.submit(() -> service.complete(2, id));
+            assertTrue(verifying.await(5, TimeUnit.SECONDS));
+            assertEquals("VERIFYING", row.get().phase());
+            other.complete(2, id);
+            assertEquals("READY", row.get().phase());
+            release.countDown();
+            first.get(5, TimeUnit.SECONDS);
+            verify(provider).finishVideo(KEY, "upload", parts);
+        } finally {
+            release.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test void staleCleanupSelectionCannotDeleteARenewedOrConsumedVideo() {
+        when(tickets.expired(anyLong())).thenReturn(List.of(id));
+        var files = mock(TrainingVideoStorage.class);
+        var prepared = new PreparedTrainingVideos(mock(TrainingVideoUploads.class), tickets, files, transaction);
+        var stale = new Ticket(id, 2, "demo.mp4", 12, REFERENCE, "READY", 1);
+        when(tickets.find(id)).thenReturn(stale);
+        prepared.expire();
+        row.set(null);
+        prepared.expire();
+        verifyNoInteractions(files);
+    }
+
+    @Test void failedCleanupKeepsAnUnusableClaimForRetry() {
+        row.set(new Ticket(id, 2, "demo.mp4", 12, REFERENCE, "DIRECT", 1));
+        when(tickets.expired(anyLong())).thenReturn(List.of(id));
+        var files = mock(TrainingVideoStorage.class);
+        var prepared = new PreparedTrainingVideos(mock(TrainingVideoUploads.class), tickets, files, transaction);
+        doThrow(new IllegalStateException("offline")).doNothing().when(files).abortMultipart(REFERENCE, "upload");
+        prepared.expire();
+        assertEquals("ABORTING", row.get().phase());
+        assertThrows(BusinessException.class, () -> service.complete(2, id));
+        assertThrows(BusinessException.class, () -> service.sign(2, id, 0));
+        prepared.expire();
+        verify(files).abortMultipart(REFERENCE, "upload");
+        row.set(new Ticket(id, 2, "demo.mp4", 12, REFERENCE, "ABORTING", 1));
+        prepared.expire();
+        verify(files, times(2)).abortMultipart(REFERENCE, "upload");
+        assertNull(row.get());
     }
 
     @Test void adaptiveOssSizesFitOneListingAndEdsKeepsEightMiB() {
@@ -120,7 +203,7 @@ class DirectTrainingVideoUploadsTest {
 
     @Test void expiredDirectUploadIsAbortedBeforeItsTicketIsRemoved() {
         var expired = new Ticket(id, 2, "demo.mp4", 12, REFERENCE, "DIRECT", 1);
-        when(tickets.lock(id)).thenReturn(expired);
+        row.set(expired);
         when(tickets.expired(anyLong())).thenReturn(List.of(id));
         var files = mock(TrainingVideoStorage.class);
         var prepared = new PreparedTrainingVideos(mock(TrainingVideoUploads.class), tickets, files, transaction);

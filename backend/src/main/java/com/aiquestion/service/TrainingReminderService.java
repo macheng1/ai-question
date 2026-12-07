@@ -54,12 +54,15 @@ public class TrainingReminderService {
 
     public Preview preview(long id, long owner) {
         trainings.requirePublished(id, owner);
-        trainings.get(id, owner);
         var course = com.aiquestion.repository.RepositoryRows.one(persistence.findTrainingDeadline(id));
-        var completed = logs.completedParticipants(id, owner);
+        return new Preview(UUID.randomUUID().toString(), display(course.get("end_at")), display(course.get("exam_end_at")), mailer.configured(), recipients(id, owner, course, null));
+    }
+
+    private List<Recipient> recipients(long id, long owner, Map<String, Object> course, Long employeeId) {
+        var completed = logs.completedForReminder(id, employeeId);
         var withoutExamReminder = new HashSet<Long>();
         if (course.get("assessment_id") != null) {
-            for (var attempt : persistence.findParticipantsWithoutExamReminder(com.aiquestion.repository.RepositoryRows.nullableLong(course.get("assessment_id")))) {
+            for (var attempt : persistence.findParticipantsWithoutExamReminder(com.aiquestion.repository.RepositoryRows.nullableLong(course.get("assessment_id")), employeeId)) {
                 if (attempt.get("employee_id") instanceof Number employee)
                     withoutExamReminder.add(employee.longValue());
             }
@@ -67,7 +70,7 @@ public class TrainingReminderService {
         var recipients = new ArrayList<Recipient>();
         var now = com.aiquestion.common.BusinessTime.now();
         // 从已分配名单开始查询，不能仅查学习日志，否则完全未开始的员工会漏掉。
-        for (var row : persistence.findReminderCandidates(id, owner)) {
+        for (var row : persistence.findReminderCandidates(id, owner, employeeId)) {
             long employee = ((Number) row.get("id")).longValue();
             var reasons = TrainingReminderRules.reasons(time(course.get("end_at")), completed.contains(employee), time(course.get("exam_end_at")), withoutExamReminder.contains(employee), now);
             if (reasons.isEmpty())
@@ -75,19 +78,18 @@ public class TrainingReminderService {
             String email = Objects.toString(row.get("email"), "");
             recipients.add(new Recipient(employee, Objects.toString(row.get("name"), ""), Objects.toString(row.get("department_name"), ""), email, reasons, TrainingReminderMailer.validEmail(email), display(row.get("last_sent_at"))));
         }
-        return new Preview(UUID.randomUUID().toString(), display(course.get("end_at")), display(course.get("exam_end_at")), mailer.configured(), recipients);
+        return recipients;
     }
 
     public List<SendResult> send(long id, long owner, SendRequest request) {
-        var course = trainings.get(id, owner);
+        trainings.requirePublished(id, owner);
         if (request == null || request.requestId() == null || !request.requestId().matches("[a-fA-F0-9-]{36}") || request.employeeIds() == null || request.employeeIds().isEmpty() || request.employeeIds().size() > 50 || request.employeeIds().stream().anyMatch(Objects::isNull))
             throw new BusinessException(ErrorCode.BAD_REQUEST, "每次请选择 1 至 50 位员工");
         mailer.requireConfigured();
         var results = new ArrayList<SendResult>();
         for (long employee : new LinkedHashSet<>(request.employeeIds())) {
-            // 每封邮件发送前重查完成状态、范围和邮箱，弹窗打开后完成的人员会跳过。
-            var fresh = preview(id, owner);
-            var recipient = fresh.recipients().stream().filter(r -> r.employeeId() == employee).findFirst().orElse(null);
+            var course = com.aiquestion.repository.RepositoryRows.one(persistence.findTrainingDeadline(id));
+            var recipient = recipients(id, owner, course, employee).stream().findFirst().orElse(null);
             if (recipient == null || !recipient.selectable()) {
                 results.add(new SendResult(employee, recipient == null ? "" : recipient.name(), "SKIPPED", "已完成、未逾期、不在有效范围或邮箱无效，已跳过"));
                 continue;
@@ -100,12 +102,17 @@ public class TrainingReminderService {
             }
             String status, message;
             try {
-                mailer.send(recipient.email(), recipient.name(), id, String.valueOf(course.get("name")), recipient.reasons(), fresh.trainingEndAt() == null ? "未设置" : fresh.trainingEndAt().replace('T', ' '), fresh.examEndAt() == null ? "未关联或未设置" : fresh.examEndAt().replace('T', ' '));
+                mailer.send(recipient.email(), recipient.name(), id, String.valueOf(course.get("name")), recipient.reasons(),
+                        Objects.toString(display(course.get("end_at")), "未设置").replace('T', ' '),
+                        Objects.toString(display(course.get("exam_end_at")), "未关联或未设置").replace('T', ' '));
                 status = "SENT";
                 message = "邮件服务已接收";
             } catch (org.springframework.mail.MailException e) {
                 status = "FAILED";
                 message = com.aiquestion.integration.MailFailureDetails.describe(e);
+            } catch (RuntimeException e) {
+                status = "FAILED";
+                message = e.getMessage() == null || e.getMessage().isBlank() ? "邮件发送异常" : e.getMessage();
             }
             persistence.updateDelivery(status, message, status, id, employee, request.requestId());
             results.add(new SendResult(employee, recipient.name(), status, message));

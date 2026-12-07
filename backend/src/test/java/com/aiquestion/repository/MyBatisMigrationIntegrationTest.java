@@ -16,6 +16,9 @@ import java.sql.Statement;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.*;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.*;
@@ -918,6 +921,54 @@ class MyBatisMigrationIntegrationTest {
     } finally {pool.shutdownNow();}
   }
 
+  @Test void lateCompletionAcknowledgementDoesNotResetNextVideoClock() throws Exception {
+    long training = createTraining(null, false);
+    long first = accountingVideo(training);
+    long second = accountingVideo(training);
+    jdbc.update("UPDATE training_video SET verified_duration_seconds=20 WHERE id=?", first);
+    String token = learning.learning(-training, "测试学员", phone).get("token").toString();
+    learning.progress(-training, first, token, 0, 20, false, "start");
+    ageVideoClock(first, 20);
+    learning.progress(-training, first, token, 20, 20, true, "finish");
+
+    learning.progress(-training, second, token, 0, 100, false, "switch");
+    ageVideoClock(second, 5);
+    learning.progress(-training, first, token, 20, 20, true, "late-finish");
+    learning.progress(-training, second, token, 5, 100, false, "normal");
+
+    assertEquals(20, videoSeconds(first), 0.01);
+    assertEquals(5, videoSeconds(second), 0.01);
+  }
+
+  @Test void switchingAfterDelayedReportsKeepsOnlyNewPlaybackOnEachVideo() throws Exception {
+    long training = createTraining(null, false);
+    long first = accountingVideo(training);
+    long second = accountingVideo(training);
+    String token = learning.learning(-training, "测试学员", phone).get("token").toString();
+
+    learning.progress(-training, first, token, 0, 100, false, "start-first");
+    ageVideoClock(first, 40);
+    learning.progress(-training, first, token, 20, 100, false, "delayed");
+    learning.progress(-training, first, token, 30, 100, false, "queued");
+    assertEquals(30, videoSeconds(first), 0.01);
+
+    learning.progress(-training, second, token, 0, 100, false, "switch");
+    assertThrows(BusinessException.class,
+        () -> learning.progress(-training, second, token, 10, 100, false, "old-budget"));
+    ageVideoClock(second, 5);
+    learning.progress(-training, second, token, 5, 100, false, "watch-second");
+    learning.progress(-training, first, token, 20, 100, false, "late-overlap");
+    ageVideoClock(second, 5);
+    learning.progress(-training, second, token, 10, 100, false, "continue-second");
+    assertEquals(10, videoSeconds(second), 0.01);
+
+    learning.progress(-training, first, token, 30, 100, false, "return-first");
+    ageVideoClock(first, 5);
+    learning.progress(-training, first, token, 35, 100, false, "new-content");
+    learning.progress(-training, first, token, 35, 100, false, "new-content");
+    assertEquals(35, videoSeconds(first), 0.01);
+  }
+
   @Test void videoLongTimeoutCarryIsBoundedAndDoesNotGrantUnlimitedCredit() throws Exception {
     long training=createTraining(null,false), video=accountingVideo(training);
     String token=learning.learning(-training,"测试学员",phone).get("token").toString();
@@ -1417,6 +1468,36 @@ class MyBatisMigrationIntegrationTest {
         Map.of("requestId", UUID.randomUUID().toString(), "employeeIds", List.of(employee)));
     assertEquals("SKIPPED", result.get(0).path("status").asText());
     verify(mailer, never()).send(anyString(), anyString(), anyLong(), anyString(), anyList(), any(), any());
+  }
+
+  @Test void bulkReminderRechecksEachRecipientAfterThePreviousDelivery() throws Exception {
+    var employees = new ArrayList<>(List.of(employee));
+    for (String name : List.of("完课", "移出", "换邮箱")) {
+      String newPhone = "137" + String.format("%08d", SEQUENCE.incrementAndGet());
+      employees.add(insert("INSERT INTO organization_employee(created_by,department_id,name,phone,email) VALUES(?,?,?,?,?)",
+          owner, department, name, newPhone, newPhone + "@example.invalid"));
+    }
+    var command = trainingCommand(null, false);
+    command.put("audience", Map.of("type", "USERS", "ids", employees));
+    long training = request(post("/management/trainings").header("Authorization", authorization), command).path("id").asLong();
+    long completed = employees.get(1), removed = employees.get(2), movedEmail = employees.get(3);
+    String learnerPhone = jdbc.queryForObject("SELECT phone FROM organization_employee WHERE id=?", String.class, completed);
+    learning.learning(-training, "完课", learnerPhone);
+    jdbc.update("UPDATE training SET end_at=DATE_SUB(CURRENT_TIMESTAMP(3),INTERVAL 1 HOUR) WHERE id=?", training);
+    jdbc.update("UPDATE organization_employee SET email='first@example.invalid' WHERE id=?", employee);
+    doAnswer(call -> {
+      jdbc.update("UPDATE candidate_learning_session SET completed_at=CURRENT_TIMESTAMP(3) WHERE training_id=? AND employee_id=?", training, completed);
+      jdbc.update("DELETE FROM training_audience WHERE training_id=? AND employee_id=?", training, removed);
+      jdbc.update("UPDATE organization_employee SET email='new@example.invalid' WHERE id=?", movedEmail);
+      return null;
+    }).when(mailer).send(eq("first@example.invalid"), anyString(), eq(training), anyString(), anyList(), anyString(), anyString());
+
+    var results = request(post("/management/trainings/" + training + "/reminders").header("Authorization", authorization),
+        Map.of("requestId", UUID.randomUUID().toString(), "employeeIds", employees));
+    assertEquals(List.of("SENT", "SKIPPED", "SKIPPED", "SENT"), results.findValuesAsText("status"));
+    verify(mailer).send(eq("new@example.invalid"), anyString(), eq(training), anyString(), anyList(), anyString(), anyString());
+    assertEquals(List.of("first@example.invalid", "new@example.invalid"), jdbc.queryForList(
+        "SELECT email FROM training_reminder_delivery WHERE training_id=? ORDER BY id", String.class, training));
   }
 
   @Test void reminderDeliveryIsIdempotentAndStoresFailureWithoutSendingRealMail() throws Exception {
@@ -1954,6 +2035,80 @@ class MyBatisMigrationIntegrationTest {
     var body = trainingCommand(null, false); body.put("exam", examSettings(paper));
     mvc.perform(post("/management/trainings").header("Authorization", authorization).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body))).andExpect(status().isBadRequest());
     assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM assessment_task WHERE created_by=?", Integer.class, owner));
+  }
+
+  @Test void cleanupRechecksTheLockedRowAfterSelectingAnExpiredTicket() throws Exception {
+    String id = UUID.randomUUID().toString();
+    String key = "eds:training-videos/" + id + ".mp4";
+    preparedRepo.reserve(new PreparedVideoRepository.Ticket(id, owner, "intro.mp4", 12, key, "READY", 1));
+    var tx = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+    var selected = new CountDownLatch(1);
+    var observedRepo = mock(PreparedVideoRepository.class, org.mockito.AdditionalAnswers.delegatesTo(preparedRepo));
+    doAnswer(i -> {
+      var candidates = preparedRepo.expired(i.getArgument(0));
+      assertTrue(candidates.contains(id));
+      selected.countDown();
+      return candidates;
+    }).when(observedRepo).expired(anyLong());
+    var videoFiles = mock(TrainingVideoStorage.class);
+    var cleaner = new PreparedTrainingVideos(mock(TrainingVideoUploads.class), observedRepo, videoFiles, tx);
+    var executor = Executors.newSingleThreadExecutor();
+    try {
+      var cleanup = tx.execute(status -> {
+        preparedRepo.lock(id);
+        preparedRepo.advance(id, "READY", System.currentTimeMillis() + 60000);
+        var task = executor.submit(cleaner::expire);
+        assertDoesNotThrow(() -> assertTrue(selected.await(5, TimeUnit.SECONDS)));
+        return task;
+      });
+      cleanup.get(5, TimeUnit.SECONDS);
+      verify(videoFiles, never()).delete(key);
+      assertEquals("READY", preparedRepo.find(id).phase());
+    } finally {
+      executor.shutdownNow();
+    }
+  }
+
+  @Test void overlappingDirectCompletionsMergeOnlyOnceAndVerifyOutsideTransaction() throws Exception {
+    var tx = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+    var first = new DirectTrainingVideoUploads(preparedRepo, storage, tx, true);
+    var second = new DirectTrainingVideoUploads(preparedRepo, storage, tx, true);
+    String key = "training-videos/" + UUID.randomUUID() + ".mp4";
+    String ref = "eds:" + key;
+    var provider = mock(com.aiquestion.storage.VideoMultipartStorage.class);
+    when(storage.reserveVideo("video/mp4")).thenReturn(ref);
+    when(storage.videoMultipart(ref)).thenReturn(provider);
+    when(provider.beginVideo(key, "video/mp4")).thenReturn("upload");
+    String id = first.create(owner, "intro.mp4", 12).id();
+    var parts = List.of(new com.aiquestion.storage.VideoMultipartStorage.Part(1, 12, "etag"));
+    when(provider.videoParts(key, "upload")).thenReturn(parts);
+    when(provider.videoLength(key)).thenAnswer(i -> {
+      assertFalse(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive());
+      return 12L;
+    });
+    when(provider.videoHeader(key)).thenReturn(new byte[]{0,0,0,12,'f','t','y','p',0,0,0,0});
+    var merging = new CountDownLatch(1);
+    var secondStarted = new CountDownLatch(1);
+    doAnswer(i -> {
+      merging.countDown();
+      assertTrue(secondStarted.await(5, TimeUnit.SECONDS));
+      return null;
+    }).when(provider).finishVideo(key, "upload", parts);
+    var executor = Executors.newFixedThreadPool(2);
+    try {
+      var one = executor.submit(() -> first.complete(owner, id));
+      assertTrue(merging.await(5, TimeUnit.SECONDS));
+      var two = executor.submit(() -> {
+        secondStarted.countDown();
+        second.complete(owner, id);
+      });
+      one.get(5, TimeUnit.SECONDS);
+      two.get(5, TimeUnit.SECONDS);
+      verify(provider).finishVideo(key, "upload", parts);
+      assertEquals("READY", preparedRepo.find(id).phase());
+    } finally {
+      executor.shutdownNow();
+    }
   }
 
   @Test void preparedVideoSurvivesRollbackAndRestartAndIsConsumedOnlyOnce() throws Exception {

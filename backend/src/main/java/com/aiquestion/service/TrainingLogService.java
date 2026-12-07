@@ -21,9 +21,13 @@ public class TrainingLogService {
      */
     public Set<Long> completedParticipants(long id, long user) {
         trainings.get(id, user);
+        return completedForReminder(id, null);
+    }
+
+    Set<Long> completedForReminder(long id, Long employeeId) {
         long total = com.aiquestion.repository.RepositoryRows.one(persistence.countTrainingUnits(id, id));
         var completed = new HashSet<Long>();
-        for (var session : persistence.findCandidateCompletion(id)) {
+        for (var session : persistence.findCandidateCompletion(id, employeeId)) {
             if ("COMPLETED".equals(LearnerTaskStatus.learning(true, total, ((Number) session.get("completed_parts")).longValue(), session.get("completed_at") != null))) {
                 completed.add(((Number) session.get("employee_id")).longValue());
             }

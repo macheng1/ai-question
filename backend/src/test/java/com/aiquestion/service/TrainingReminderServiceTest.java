@@ -14,7 +14,7 @@ class TrainingReminderServiceTest {
   void permissionCheckedBeforeReadingRecipients() {
     var jdbc = mock(TrainingReminderRepository.class);
     var trainings = mock(TrainingService.class);
-    when(trainings.get(1L, 2L)).thenThrow(new BusinessException(ErrorCode.NOT_FOUND));
+    doThrow(new BusinessException(ErrorCode.NOT_FOUND)).when(trainings).requirePublished(1L, 2L);
     var service =
         new TrainingReminderService(
             jdbc, trainings, mock(TrainingLogService.class), mock(TrainingReminderMailer.class));

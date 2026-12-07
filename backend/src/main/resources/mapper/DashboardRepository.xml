@@ -1,18 +1,20 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.aiquestion.repository.DashboardRepository">
-  <sql id="conditions"> WHERE t.publication_status='PUBLISHED' AND t.created_by=#{owner}
-    <if test="filters.containsKey('start')">AND COALESCE(t.start_at,t.created_at)&gt;=#{filters.start}</if>
-    <if test="filters.containsKey('end')">AND COALESCE(t.start_at,t.created_at)&lt;#{filters.end}</if>
+  <sql id="baseConditions"> WHERE t.publication_status='PUBLISHED' AND t.created_by=#{owner}
+    <if test="filters.containsKey('start')">AND ((t.start_at IS NOT NULL AND t.start_at&gt;=#{filters.start}) OR (t.start_at IS NULL AND t.created_at&gt;=#{filters.start}))</if>
+    <if test="filters.containsKey('end')">AND ((t.start_at IS NOT NULL AND t.start_at&lt;#{filters.end}) OR (t.start_at IS NULL AND t.created_at&lt;#{filters.end}))</if>
     <if test="filters.containsKey('trainingId')">AND t.id=#{filters.trainingId}</if>
     <if test="filters.containsKey('category')">AND t.category=#{filters.category}</if>
+  </sql>
+  <sql id="conditions"><include refid="baseConditions"/>
     <if test="filters.containsKey('departmentId') or filters.containsKey('employeeId')">
       AND EXISTS(SELECT 1 FROM training_audience scope WHERE scope.training_id=t.id
         <if test="filters.containsKey('departmentId')">AND scope.department_id=#{filters.departmentId}</if>
         <if test="filters.containsKey('employeeId')">AND scope.employee_id=#{filters.employeeId}</if>
       )
     </if>
-</sql>
+  </sql>
   <select id="trainings" resultType="java.util.LinkedHashMap">
     SELECT t.id,t.name,t.assessment_id assessmentId FROM training t
     <include refid="conditions"/> ORDER BY t.id DESC
@@ -29,28 +31,66 @@
     LEFT JOIN organization_department d ON d.id=e.department_id AND d.created_by=e.created_by
     WHERE e.created_by=#{owner} ORDER BY e.name,e.id
   </select>
+  <sql id="progressEmployeeJoin">
+    <if test="filters.containsKey('employeeId')">
+      JOIN candidate_learning_session ps ON ps.id=p.session_id AND ps.employee_id=#{filters.employeeId}
+    </if>
+  </sql>
   <select id="rows" resultType="java.util.LinkedHashMap">
 SELECT t.id trainingId,t.name trainingName,t.assessment_id assessmentId,t.end_at trainingEnd,
  ta.employee_id employeeId,ta.candidate_name name,ta.phone,ta.department_id departmentId,ta.department_name departmentName,
  s.id sessionId,s.started_at startedAt,s.completed_at confirmedAt,
- (SELECT COUNT(*) FROM training_video v WHERE v.training_id=t.id)
- +(SELECT COUNT(*) FROM training_material m JOIN training_material_page p ON p.material_id=m.id WHERE m.training_id=t.id) totalUnits,
- (SELECT COUNT(*) FROM candidate_video_progress p JOIN training_video v ON v.id=p.video_id WHERE v.training_id=t.id AND p.session_id=s.id AND p.completed=1)
- +(SELECT COUNT(*) FROM candidate_material_progress p JOIN training_material m ON m.id=p.material_id WHERE m.training_id=t.id AND p.session_id=s.id AND p.completed=1) completedUnits,
- COALESCE((SELECT SUM(p.studied_seconds) FROM candidate_video_progress p JOIN training_video v ON v.id=p.video_id WHERE v.training_id=t.id AND p.session_id=s.id),0)
- +COALESCE((SELECT SUM(p.studied_seconds) FROM candidate_material_progress p JOIN training_material m ON m.id=p.material_id WHERE m.training_id=t.id AND p.session_id=s.id),0) studiedSeconds,
- (SELECT COUNT(*) FROM candidate_video_progress p JOIN training_video v ON v.id=p.video_id WHERE v.training_id=t.id AND p.session_id=s.id AND p.studied_seconds IS NULL AND (p.position_seconds&gt;0 OR p.completed=TRUE)) missingDuration,
- (SELECT MAX(p.completed_at) FROM candidate_video_progress p JOIN training_video v ON v.id=p.video_id WHERE v.training_id=t.id AND p.session_id=s.id) videoCompletedAt,
- (SELECT MAX(p.completed_at) FROM candidate_material_progress p JOIN training_material m ON m.id=p.material_id WHERE m.training_id=t.id AND p.session_id=s.id) readingCompletedAt,
+ COALESCE(tv.cnt,0)+COALESCE(tm.cnt,0) totalUnits,
+ COALESCE(vp.completedCnt,0)+COALESCE(mp.completedCnt,0) completedUnits,
+ COALESCE(vp.studiedSeconds,0)+COALESCE(mp.studiedSeconds,0) studiedSeconds,
+ COALESCE(vp.missingDuration,0) missingDuration,
+ vp.videoCompletedAt,
+ mp.readingCompletedAt,
  a.end_at examEnd,a.name examName,
  aa.id attemptId,aa.status attemptStatus,aa.score,aa.total_score totalScore,aa.passed,aa.submitted_at submittedAt,aa.reviewed_at reviewedAt,
  CASE WHEN aa.submitted_at IS NOT NULL THEN GREATEST(0,TIMESTAMPDIFF(SECOND,aa.started_at,aa.submitted_at)) END durationSeconds,
  (SELECT COUNT(*) FROM assessment_attempt x JOIN assessment_participant p ON p.id=x.participant_id WHERE p.task_id=a.id AND p.employee_id=ta.employee_id) attemptCount
 FROM training t JOIN training_audience ta ON ta.training_id=t.id
 LEFT JOIN assessment_task a ON a.id=t.assessment_id AND a.created_by=t.created_by
-LEFT JOIN candidate_learning_session s ON s.id=(SELECT MAX(x.id) FROM candidate_learning_session x WHERE x.employee_id=ta.employee_id AND (x.training_id=t.id OR x.task_id=t.assessment_id))
+LEFT JOIN (
+  SELECT v.training_id,COUNT(*) cnt
+  FROM training_video v JOIN training t ON t.id=v.training_id
+  <include refid="baseConditions"/>
+  GROUP BY v.training_id
+) tv ON tv.training_id=t.id
+LEFT JOIN (
+  SELECT m.training_id,COUNT(*) cnt
+  FROM training_material m JOIN training_material_page p ON p.material_id=m.id
+  JOIN training t ON t.id=m.training_id
+  <include refid="baseConditions"/>
+  GROUP BY m.training_id
+) tm ON tm.training_id=t.id
+LEFT JOIN candidate_learning_session ts ON ts.training_id=t.id AND ts.employee_id=ta.employee_id
+LEFT JOIN candidate_learning_session es ON es.task_id=t.assessment_id AND es.employee_id=ta.employee_id
+LEFT JOIN candidate_learning_session s ON s.id=COALESCE(GREATEST(ts.id,es.id),ts.id,es.id)
+LEFT JOIN (
+  SELECT p.session_id,v.training_id,
+    SUM(CASE WHEN p.completed=1 THEN 1 ELSE 0 END) completedCnt,SUM(p.studied_seconds) studiedSeconds,
+    SUM(CASE WHEN p.studied_seconds IS NULL AND (p.position_seconds&gt;0 OR p.completed=TRUE) THEN 1 ELSE 0 END) missingDuration,
+    MAX(p.completed_at) videoCompletedAt
+  FROM candidate_video_progress p JOIN training_video v ON v.id=p.video_id
+  JOIN training t ON t.id=v.training_id
+  <include refid="progressEmployeeJoin"/>
+  <include refid="baseConditions"/>
+  GROUP BY p.session_id,v.training_id
+) vp ON vp.session_id=s.id AND vp.training_id=t.id
+LEFT JOIN (
+  SELECT p.session_id,m.training_id,
+    SUM(CASE WHEN p.completed=1 THEN 1 ELSE 0 END) completedCnt,SUM(p.studied_seconds) studiedSeconds,
+    MAX(p.completed_at) readingCompletedAt
+  FROM candidate_material_progress p JOIN training_material m ON m.id=p.material_id
+  JOIN training t ON t.id=m.training_id
+  <include refid="progressEmployeeJoin"/>
+  <include refid="baseConditions"/>
+  GROUP BY p.session_id,m.training_id
+) mp ON mp.session_id=s.id AND mp.training_id=t.id
 LEFT JOIN assessment_attempt aa ON aa.id=(SELECT MAX(x.id) FROM assessment_attempt x JOIN assessment_participant p ON p.id=x.participant_id WHERE p.task_id=a.id AND p.employee_id=ta.employee_id)
-    <include refid="conditions"/>
+    <include refid="baseConditions"/>
     <if test="filters.containsKey('departmentId')">AND ta.department_id=#{filters.departmentId}</if>
     <if test="filters.containsKey('employeeId')">AND ta.employee_id=#{filters.employeeId}</if>
     ORDER BY t.id DESC,ta.employee_id

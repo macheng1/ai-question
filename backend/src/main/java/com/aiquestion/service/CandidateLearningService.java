@@ -125,11 +125,12 @@ public class CandidateLearningService {
         double previous = ((Number) saved.get("position_seconds")).doubleValue();
         boolean wasCompleted = com.aiquestion.repository.RepositoryRows.booleanValue(saved, "completed");
         if (wasCompleted) {
-            // Replay remains available, but a completed video cannot earn more study time.
-            // Observe the shared clock with zero credit so replay cannot bank delay carry
-            // for another video/document. Keep the original completion/progress record intact.
-            learningClock.creditVideo(sessionId, video, 0,
-                    ((Number) saved.get("recent_elapsed")).doubleValue());
+            // A late completion acknowledgement can arrive after the next video starts.
+            // Only an actual replay should reset the shared clock and discard unused carry.
+            if (!completed) {
+                learningClock.creditVideo(sessionId, video, 0,
+                        ((Number) saved.get("recent_elapsed")).doubleValue());
+            }
             return Map.of("positionSeconds", previous, "completed", true);
         }
         boolean done = completed;
@@ -144,11 +145,10 @@ public class CandidateLearningService {
         double anchor = Math.max(previous, lastPlay);
         double requested = Math.max(0, position - anchor);
         Double savedBalance = saved.get("validation_balance") instanceof Number n ? n.doubleValue() : null;
-        double balance = learningClock.validateVideoAdvance(sessionId,
-                video, requested, elapsed, savedBalance);
-        watched += learningClock.creditVideo(sessionId, video, requested, elapsed);
+        var accounting = learningClock.recordVideoProgress(sessionId, video, requested, elapsed, savedBalance);
+        watched += accounting.credited();
         persistence.updateVideoProgress(next, done, watched, next, requestId, done, sessionId, video);
-        persistence.updateValidationBalance(sessionId, video, balance);
+        persistence.updateValidationBalance(sessionId, video, accounting.balance());
         return Map.of("positionSeconds", next, "completed", done);
     }
 

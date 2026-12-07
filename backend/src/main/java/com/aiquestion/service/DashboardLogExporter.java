@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.Map;
 import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.ss.util.CellRangeAddress;
-import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.apache.poi.xssf.streaming.SXSSFWorkbook;
 
 /** 学习日志导出，统计口径由 DashboardService 统一提供。 */
 public final class DashboardLogExporter {
@@ -35,7 +35,9 @@ public final class DashboardLogExporter {
 
   private static byte[] write(List<Map<String, Object>> rows, boolean roster, String sheetName) throws IOException {
     String[] headers = roster ? new String[]{"姓名", "手机号", "部门", "培训名称", "整体状态", "学习进度（%）", "有效学时", "考试状态", "逾期情况"} : HEADERS;
-    try (var workbook = new XSSFWorkbook(); var output = new ByteArrayOutputStream()) {
+    var workbook = new SXSSFWorkbook(200);
+    workbook.setCompressTempFiles(true);
+    try (workbook; var output = new ByteArrayOutputStream()) {
       var sheet = workbook.createSheet(sheetName);
       var headerStyle = workbook.createCellStyle();
       var font = workbook.createFont();
@@ -82,6 +84,8 @@ public final class DashboardLogExporter {
       sheet.setAutoFilter(new CellRangeAddress(0, rows.size(), 0, headers.length));
       workbook.write(output);
       return output.toByteArray();
+    } finally {
+      workbook.dispose();
     }
   }
 

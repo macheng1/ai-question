@@ -14,7 +14,7 @@
   WHERE p.session_id=s.id AND m.training_id=t.id AND p.completed=TRUE) completed_parts
 FROM candidate_learning_session s JOIN training t ON (t.assessment_id=s.task_id OR t.id=s.training_id)
 WHERE t.id=#{trainingId} AND s.employee_id IS NOT NULL AND (s.training_id=t.id OR EXISTS (SELECT 1 FROM training_audience r WHERE r.training_id=t.id AND r.employee_id=s.employee_id))
-
+<if test="employeeId != null">AND s.employee_id=#{employeeId}</if>
   </select>
   <select id="findLearningSessions" resultType="java.util.LinkedHashMap">
     SELECT s.id,s.employee_id employeeId,s.completed_at completedAt,s.candidate_name name,s.phone,s.task_id taskId,COALESCE(a.department_name,'') department FROM candidate_learning_session s JOIN training t ON (t.assessment_id=s.task_id OR t.id=s.training_id) LEFT JOIN training_audience a ON a.training_id=t.id AND a.employee_id=s.employee_id WHERE t.id=#{trainingId} AND (s.training_id=t.id OR a.employee_id IS NOT NULL) ORDER BY s.id DESC

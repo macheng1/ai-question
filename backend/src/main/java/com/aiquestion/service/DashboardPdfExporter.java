@@ -12,11 +12,27 @@ import org.apache.pdfbox.pdmodel.font.PDType0Font;
 
 /** Printable report built from the same snapshot as the dashboard. No web or storage calls. */
 public final class DashboardPdfExporter {
+  private static volatile byte[] cachedFontBytes;
+
   private DashboardPdfExporter() {}
+
+  private static byte[] fontBytes() throws IOException {
+    byte[] bytes = cachedFontBytes;
+    if (bytes != null) return bytes;
+    synchronized (DashboardPdfExporter.class) {
+      if (cachedFontBytes == null) {
+        try (var stream = DashboardPdfExporter.class.getResourceAsStream("/fonts/NotoSansSC-Regular.ttf")) {
+          if (stream == null) throw new IOException("报告字体不可用");
+          cachedFontBytes = stream.readAllBytes();
+        }
+      }
+      return cachedFontBytes;
+    }
+  }
+
   public static byte[] write(DashboardService.Report report) throws IOException {
     try (var document = new PDDocument(); var bytes = new ByteArrayOutputStream();
-        var fontStream = DashboardPdfExporter.class.getResourceAsStream("/fonts/NotoSansSC-Regular.ttf")) {
-      if (fontStream == null) throw new IOException("报告字体不可用");
+        var fontStream = new ByteArrayInputStream(fontBytes())) {
       var font = PDType0Font.load(document, fontStream, true);
       var layout = new Layout(document, font, report);
       try { layout.render(); } finally { layout.close(); }
@@ -125,7 +141,7 @@ public final class DashboardPdfExporter {
     void section(String title) throws IOException {ensure(45);rect(M,y-12,3,18,GREEN);text(title,M+12,y+2,15,INK);y+=25;}
     void ensure(float height) throws IOException {if(y+height>H-60) page("统计报告 / 续页");}
     void paragraph(String value,float size,Color color,float leading) throws IOException {
-      for(String part:wrap(value,CW,size)) {ensure(leading);text(part,M,y,size,color);y+=leading;}
+      for(String part:wrap(value,CW,size)) {ensure(leading);rawText(part,M,y,size,color);y+=leading;}
     }
     void table(String[] header,float[] widths,List<String[]> rows) throws IOException {
       tableHeader(header,widths);
@@ -142,7 +158,7 @@ public final class DashboardPdfExporter {
           float height=chunk*14+14,x=M;
           if(n%2==0) rect(M,y,CW,height,LIGHT);
           for(int i=0;i<cells.size();i++) {
-            for(int j=0;j<chunk && offset+j<cells.get(i).size();j++) text(cells.get(i).get(offset+j),x+7,y+17+j*14,9,INK);
+            for(int j=0;j<chunk && offset+j<cells.get(i).size();j++) rawText(cells.get(i).get(offset+j),x+7,y+17+j*14,9,INK);
             x+=widths[i];
           }
           y+=height;line(M,y,W-M,y,LINE);offset+=chunk;
@@ -176,7 +192,10 @@ public final class DashboardPdfExporter {
     }
     float fit(String value,float width,float max) throws IOException {return Math.min(max,width*1000/Math.max(1,font.getStringWidth(clean(value))));}
     void text(String value,float x,float top,float size,Color color) throws IOException {
-      out.beginText();out.setFont(font,size);out.setNonStrokingColor(color);out.newLineAtOffset(x,H-top);out.showText(clean(value));out.endText();
+      rawText(clean(value),x,top,size,color);
+    }
+    void rawText(String cleaned,float x,float top,float size,Color color) throws IOException {
+      out.beginText();out.setFont(font,size);out.setNonStrokingColor(color);out.newLineAtOffset(x,H-top);out.showText(cleaned);out.endText();
     }
     void rect(float x,float top,float w,float h,Color color) throws IOException {if(w<=0||h<=0)return;out.setNonStrokingColor(color);out.addRect(x,H-top-h,w,h);out.fill();}
     void line(float x,float top,float end,float bottom,Color color) throws IOException {out.setStrokingColor(color);out.setLineWidth(.5f);out.moveTo(x,H-top);out.lineTo(end,H-bottom);out.stroke();}

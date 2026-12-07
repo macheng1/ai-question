@@ -59,7 +59,10 @@ public class DirectTrainingVideoUploads {
         });
         logged("create", ticket, -1, () -> {
             String upload = provider.beginVideo(key(ticket), type);
-            tickets.attach(id, upload);
+            if (tickets.attach(id, upload) != 1) {
+                provider.abortVideo(key(ticket), upload);
+                throw new BusinessException(ErrorCode.VIDEO_UPLOAD_EXPIRED);
+            }
             return null;
         });
         return new Session(id, partSize, browserDirect);
@@ -129,29 +132,39 @@ public class DirectTrainingVideoUploads {
     }
 
     public void complete(long owner, String id) {
-        // Only completion/consumption/cleanup serialize on this row. Part uploads stream independently.
-        transaction.executeWithoutResult(tx -> {
-            Ticket ticket = owned(tickets.lock(id), owner);
-            String upload = upload(id);
-            if ("READY".equals(ticket.phase())) return;
-            if (!"DIRECT".equals(ticket.phase())) throw bad("视频上传会话类型无效");
-            logged("complete", ticket, -1, () -> {
-                finish(ticket, upload);
-                tickets.advance(id, "READY", deadline());
+        Ticket ticket = transaction.execute(tx -> {
+            Ticket locked = owned(tickets.lock(id), owner);
+            if ("READY".equals(locked.phase())) return null;
+            if ("VERIFYING".equals(locked.phase())) return locked;
+            if (!"DIRECT".equals(locked.phase())) throw bad("视频上传会话类型无效");
+            // The provider's multipart completion is single-use. Serialize this step across instances.
+            logged("complete", locked, -1, () -> {
+                var provider = storage.videoMultipart(locked.key());
+                String key = key(locked);
+                if (!provider.videoExists(key)) {
+                    String upload = upload(id);
+                    var parts = provider.videoParts(key, upload);
+                    validateParts(locked.size(), locked.partSize(), parts);
+                    provider.finishVideo(key, upload, parts);
+                }
                 return null;
             });
+            tickets.advance(id, "VERIFYING", deadline());
+            return locked;
+        });
+        if (ticket == null) return;
+        verifyObject(ticket);
+        transaction.executeWithoutResult(tx -> {
+            Ticket locked = owned(tickets.lock(id), owner);
+            if ("READY".equals(locked.phase())) return;
+            if (!"VERIFYING".equals(locked.phase())) throw bad("视频上传会话类型无效");
+            tickets.advance(id, "READY", deadline());
         });
     }
 
-    private void finish(Ticket ticket, String upload) {
+    private void verifyObject(Ticket ticket) {
         VideoMultipartStorage provider = storage.videoMultipart(ticket.key());
         String key = key(ticket);
-        // A response or transaction commit can be lost after storage has already completed the upload.
-        if (!provider.videoExists(key)) {
-            var parts = provider.videoParts(key, upload);
-            validateParts(ticket.size(), ticket.partSize(), parts);
-            provider.finishVideo(key, upload, parts);
-        }
         if (provider.videoLength(key) != ticket.size()) throw bad("视频文件大小不匹配");
         try {
             TrainingVideoUploads.verifyHeader(TrainingVideoUploads.type(ticket.name(), ticket.size()), provider.videoHeader(key));
@@ -212,7 +225,7 @@ public class DirectTrainingVideoUploads {
     }
 
     private static Ticket owned(Ticket ticket, long owner) {
-        if (ticket == null || ticket.owner() != owner || ticket.expires() <= System.currentTimeMillis())
+        if (ticket == null || ticket.cleaning() || ticket.owner() != owner || ticket.expires() <= System.currentTimeMillis())
             throw new BusinessException(ErrorCode.VIDEO_UPLOAD_EXPIRED);
         return ticket;
     }
