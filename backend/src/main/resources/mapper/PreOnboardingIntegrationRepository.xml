@@ -48,12 +48,12 @@
     WHERE employee_id=#{employeeId}
   </update>
   <select id="findPendingCallbacks" resultType="java.util.LinkedHashMap">
-    SELECT id,request_id requestId,payload_json payload,retry_count retryCount FROM pre_onboarding_callback_task WHERE status='PENDING' AND (next_retry_at IS NULL OR next_retry_at&lt;=CURRENT_TIMESTAMP(3)) ORDER BY id LIMIT #{limit}
+    SELECT id,enterprise_id enterpriseId,employee_id employeeId,batch_code batchCode,request_id requestId,payload_json payload,retry_count retryCount FROM pre_onboarding_callback_task WHERE status='PENDING' AND (next_retry_at IS NULL OR next_retry_at&lt;=CURRENT_TIMESTAMP(3)) ORDER BY id LIMIT #{limit}
   </select>
   <update id="markCallbackSent">UPDATE pre_onboarding_callback_task SET status='SENT',sent_at=CURRENT_TIMESTAMP(3) WHERE id=#{id} AND request_id=#{requestId} AND status='PENDING'</update>
   <update id="markCallbackRetry">UPDATE pre_onboarding_callback_task SET status=CASE WHEN #{retryCount}&gt;=5 THEN 'FAILED' ELSE 'PENDING' END,retry_count=#{retryCount},last_http_status=#{httpStatus},last_error=#{error},failed_at=CASE WHEN #{retryCount}&gt;=5 THEN CURRENT_TIMESTAMP(3) ELSE failed_at END,next_retry_at=DATE_ADD(CURRENT_TIMESTAMP(3), INTERVAL CASE #{retryCount} WHEN 1 THEN 1 WHEN 2 THEN 5 WHEN 3 THEN 30 WHEN 4 THEN 120 ELSE 1440 END MINUTE) WHERE id=#{id} AND request_id=#{requestId} AND status='PENDING'</update>
   <select id="findFailedCallbacksForNotification" resultType="java.util.LinkedHashMap">
-    SELECT c.id,c.employee_id employeeId,c.batch_code batchCode,c.result,c.retry_count retryCount,c.last_http_status lastHttpStatus,c.last_error lastError,c.failed_at failedAt,e.name,e.phone
+    SELECT c.id,c.enterprise_id enterpriseId,c.employee_id employeeId,c.batch_code batchCode,c.result,c.retry_count retryCount,c.last_http_status lastHttpStatus,c.last_error lastError,c.failed_at failedAt,e.name,e.phone
     FROM pre_onboarding_callback_task c LEFT JOIN organization_employee e ON e.id=c.employee_id
     WHERE c.status='FAILED' AND c.retry_count&gt;=5 AND c.failure_notified_at IS NULL
       AND c.failed_at&lt;=CURRENT_TIMESTAMP(3) ORDER BY c.failed_at,c.id LIMIT 500

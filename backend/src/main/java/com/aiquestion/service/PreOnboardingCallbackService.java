@@ -39,8 +39,8 @@ public class PreOnboardingCallbackService {
     this.operator = operator == null ? "" : operator.trim();
     this.printCost = printCost;
     this.client = RestClient.builder().build();
-    log.info("镭芯培训状态回传配置加载完成: callbackUrlConfigured={}, callbackUrlHost={}, operatorConfigured={}, printCost={}, callbackIntervalMs={}",
-        !this.endpoint.isBlank(), callbackHost(this.endpoint), !this.operator.isBlank(), printCost, callbackIntervalMs);
+    log.info("镭芯培训状态回传配置加载完成: enabled={}, callbackUrlConfigured={}, callbackUrlHost={}, operatorConfigured={}, printCost={}, callbackIntervalMs={}",
+        enabled, !this.endpoint.isBlank(), callbackHost(this.endpoint), !this.operator.isBlank(), printCost, callbackIntervalMs);
   }
 
   private static String callbackHost(String value) {
@@ -53,27 +53,41 @@ public class PreOnboardingCallbackService {
   public void dispatch() {
     if (!enabled || endpoint.isBlank() || operator.isBlank()) return;
     for (Map<String, Object> task : persistence.findPendingCallbacks(20)) {
-      long id = ((Number) task.get("id")).longValue();
-      int retries = ((Number) task.getOrDefault("retryCount", 0)).intValue();
-      try {
-        send(task, false);
-        persistence.markCallbackSent(id, String.valueOf(task.get("requestId")));
-      } catch (LaixinUnauthorizedException e) {
-        tokenService.invalidate();
-        try {
-          send(task, true);
-          persistence.markCallbackSent(id, String.valueOf(task.get("requestId")));
-        } catch (Exception retryError) {
-          retry(id, String.valueOf(task.get("requestId")), retries, retryError);
-        }
-      } catch (Exception e) {
-        retry(id, String.valueOf(task.get("requestId")), retries, e);
+      try (var scope = com.aiquestion.common.BackendLogContext.forOwner(com.aiquestion.repository.RepositoryRows.longValue(task, "enterpriseId"))) {
+        dispatchTask(task);
       }
     }
   }
 
+  private void dispatchTask(Map<String, Object> task) {
+    long id = ((Number) task.get("id")).longValue();
+    int retries = ((Number) task.getOrDefault("retryCount", 0)).intValue();
+    String requestId = String.valueOf(task.get("requestId"));
+    log.info("hr.callback sending taskId={} requestId={} batch={} employeeId={} attempt={}", id, requestId, task.get("batchCode"), task.get("employeeId"), retries + 1);
+    try {
+      send(task, false);
+      markSent(id, requestId);
+    } catch (LaixinUnauthorizedException e) {
+      log.warn("hr.callback refresh_token taskId={} requestId={} http={}", id, requestId, e.status);
+      tokenService.invalidate();
+      try {
+        send(task, true);
+        markSent(id, requestId);
+      } catch (Exception retryError) {
+        retry(id, requestId, retries, retryError);
+      }
+    } catch (Exception e) {
+      retry(id, requestId, retries, e);
+    }
+  }
+
+  private void markSent(long id, String requestId) {
+    int updated = persistence.markCallbackSent(id, requestId);
+    log.info("hr.callback acknowledged taskId={} requestId={} recorded={}", id, requestId, updated);
+  }
 
   private void send(Map<String, Object> task, boolean refreshed) {
+    long started = System.nanoTime();
     Map<String, Object> source = payload(task.get("payload"));
     Map<String, Object> identity = source.get("userIdentity") instanceof Map<?, ?> map
         ? castMap(map) : Map.of();
@@ -82,28 +96,42 @@ public class PreOnboardingCallbackService {
     if (!phone.matches("^1[0-9]{10}$")) throw new IllegalArgumentException("回传员工手机号不合法");
     if (!"PASS".equals(result) && !"FAIL".equals(result)) throw new IllegalArgumentException("回传结果不合法");
     Map<String, Object> request = new LinkedHashMap<>();
-    request.put("access_token", tokenService.getToken());
+    try {
+      request.put("access_token", tokenService.getToken());
+    } catch (RuntimeException error) {
+      log.warn("hr.callback token_unavailable taskId={} requestId={} type={}",
+          task.get("id"), task.get("requestId"), error.getClass().getSimpleName());
+      throw error;
+    }
     request.put("printCost", printCost);
     request.put("operator", operator);
     request.put("yddh", phone);
     request.put("pxzt", "PASS".equals(result) ? 0 : 1);
     var response = client.post().uri(endpoint).contentType(MediaType.APPLICATION_JSON)
         .body(request).retrieve().onStatus(HttpStatusCode::isError, (req, res) -> {
-          if (res.getStatusCode().value() == 401 || res.getStatusCode().value() == 403) throw new LaixinUnauthorizedException();
-          throw new IllegalStateException("镭芯培训状态接口 HTTP " + res.getStatusCode().value());
+          if (res.getStatusCode().value() == 401 || res.getStatusCode().value() == 403) throw new LaixinUnauthorizedException(res.getStatusCode().value());
+          throw new CallbackHttpException(res.getStatusCode().value());
         }).toEntity(String.class);
-    if (response.getStatusCode().value() == 401 || response.getStatusCode().value() == 403) throw new LaixinUnauthorizedException();
+    if (response.getStatusCode().value() == 401 || response.getStatusCode().value() == 403) throw new LaixinUnauthorizedException(response.getStatusCode().value());
     String body = response.getBody();
-    if (!isBusinessSuccess(body)) throw new IllegalStateException("镭芯培训状态接口业务失败: " + summarize(body));
-    log.info("镭芯培训状态回传成功: taskId={}, phoneMasked={}, result={}, tokenRefreshed={}",
-        task.get("id"), mask(phone), result, refreshed);
+    if (!isBusinessSuccess(body)) {
+      log.warn("hr.callback rejected taskId={} requestId={} http={} reason=invalid_business_response",
+          task.get("id"), task.get("requestId"), response.getStatusCode().value());
+      throw new IllegalStateException("镭芯培训状态接口业务失败");
+    }
+    log.info("hr.callback accepted taskId={} requestId={} result={} tokenRefreshed={} durationMs={}",
+        task.get("id"), task.get("requestId"), result, refreshed, (System.nanoTime() - started) / 1_000_000);
   }
 
   private void retry(long id, String requestId, int retries, Exception error) {
-    String message = error.getMessage() == null ? "回传失败" : error.getMessage();
-    persistence.markCallbackRetry(id, requestId, retries + 1, error instanceof LaixinUnauthorizedException ? 401 : null,
-        message.substring(0, Math.min(900, message.length())));
-    log.warn("镭芯培训状态回传失败: taskId={}, retryCount={}, error={}", id, retries + 1, message);
+    Integer http = error instanceof CallbackHttpException failure ? Integer.valueOf(failure.status)
+        : error instanceof org.springframework.web.client.RestClientResponseException failure ? Integer.valueOf(failure.getStatusCode().value()) : null;
+    String message = error instanceof org.springframework.web.client.RestClientException
+        ? error.getClass().getSimpleName() : error.getMessage();
+    if (message == null) message = "回传失败";
+    int recorded = persistence.markCallbackRetry(id, requestId, retries + 1, http, message.substring(0, Math.min(900, message.length())));
+    log.warn("hr.callback failed taskId={} requestId={} attempt={} http={} type={} recorded={} retryLimitReached={}",
+        id, requestId, retries + 1, http, error.getClass().getSimpleName(), recorded, retries + 1 >= 5);
   }
 
   private static Map<String, Object> payload(Object value) {
@@ -132,9 +160,12 @@ public class PreOnboardingCallbackService {
   @SuppressWarnings("unchecked")
   private static Map<String, Object> castMap(Map<?, ?> value) { return (Map<String, Object>) value; }
 
-  private static String summarize(String value) { return value == null ? "" : value.substring(0, Math.min(300, value.length())); }
+  private static class CallbackHttpException extends RuntimeException {
+    final int status;
+    CallbackHttpException(int status) { super("镭芯培训状态接口 HTTP " + status); this.status = status; }
+  }
 
-  private static String mask(String phone) { return phone.substring(0, 3) + "****" + phone.substring(7); }
-
-  private static final class LaixinUnauthorizedException extends RuntimeException {}
+  private static final class LaixinUnauthorizedException extends CallbackHttpException {
+    LaixinUnauthorizedException(int status) { super(status); }
+  }
 }

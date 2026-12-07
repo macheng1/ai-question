@@ -54,11 +54,8 @@ public class ManualGradingService {
         BigDecimal passScore = new BigDecimal(row.get("pass_score").toString());
         boolean passed = total.compareTo(passScore) >= 0;
         grading.finish(attempt, owner, total, passed);
-        var identity = exams.findAttemptIdentity(attempt);
-        if (!identity.isEmpty()
-                && identity.get(0).get("employeeId") instanceof Number employee
-                && identity.get(0).get("taskId") instanceof Number submittedTask) {
-            preOnboardingResults.onExamSubmitted(employee.longValue(), submittedTask.longValue());
+        if (row.get("employee_id") instanceof Number employee) {
+            preOnboardingResults.evaluate(employee.longValue(), task, "manual_grade");
         }
     }
 }

@@ -43,10 +43,14 @@ public class PreOnboardingFailureNotificationService {
     String body = buildBody(today, claimed);
     try {
       mailer.sendPlainText(recipients, "【e-learning】镭芯培训状态回传失败汇总", body);
+      for (var row : claimed) HrLog.info(com.aiquestion.repository.RepositoryRows.longValue(row, "enterpriseId"),
+          "hr.notification sent taskId={} batch={} attempts={}", row.get("id"), row.get("batchCode"), row.get("retryCount"));
       log.warn("镭芯回传失败通知邮件已发送: count={}", claimed.size());
     } catch (RuntimeException error) {
       claimed.forEach(row -> persistence.clearFailureNotification(((Number) row.get("id")).longValue()));
-      log.error("镭芯回传失败通知邮件发送失败", error);
+      for (var row : claimed) HrLog.warn(com.aiquestion.repository.RepositoryRows.longValue(row, "enterpriseId"),
+          "hr.notification failed taskId={} batch={} type={}", row.get("id"), row.get("batchCode"), error.getClass().getSimpleName());
+      log.error("镭芯回传失败通知邮件发送失败 type={}", error.getClass().getSimpleName());
     }
   }
 

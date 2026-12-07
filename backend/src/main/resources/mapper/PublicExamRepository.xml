@@ -115,7 +115,7 @@
     SELECT #{attemptId},id,#{score},#{sortOrder},question_type,stem,answer_text FROM question_item WHERE id=#{questionId}
   </insert>
   <select id="findAttemptIdentity" resultType="java.util.LinkedHashMap">
-    SELECT p.task_id taskId,p.employee_id employeeId FROM assessment_participant p JOIN assessment_attempt a ON a.participant_id=p.id WHERE a.id=#{attemptId}
+    SELECT p.task_id,p.employee_id FROM assessment_participant p JOIN assessment_attempt a ON a.participant_id=p.id WHERE a.id=#{attemptId}
   </select>
   <select id="lockAttempt" resultType="java.util.LinkedHashMap">
     SELECT a.id,a.status,a.started_at startedAt,

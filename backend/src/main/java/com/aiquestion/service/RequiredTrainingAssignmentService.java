@@ -32,23 +32,39 @@ public class RequiredTrainingAssignmentService {
 
     @Transactional
     public void assignEmployee(long employeeId, long owner) {
+        assignEmployee(employeeId, owner, null);
+    }
+
+    @Transactional
+    public void assignEmployee(long employeeId, long owner, String batch) {
         lockAllocationOwner(owner);
         var employees = persistence.findActiveEmployee(employeeId, owner);
-        if (employees.isEmpty())
+        if (employees.isEmpty()) {
+            if (batch != null) HrLog.info(owner, "hr.assignment skipped batch={} employeeId={} reason=inactive", batch, employeeId);
             return;
+        }
         var employee = employees.get(0);
-        for (var candidate : persistence.findMatchingTrainings(owner, com.aiquestion.repository.RepositoryRows.nullableLong(employee.get("department_id")))) {
+        var candidates = persistence.findMatchingTrainings(owner, com.aiquestion.repository.RepositoryRows.nullableLong(employee.get("department_id")));
+        if (batch != null) HrLog.info(owner, "hr.assignment matching batch={} employeeId={} candidates={}", batch, employeeId, candidates.size());
+        for (var candidate : candidates) {
             long id = ((Number) candidate.get("id")).longValue();
             // 与名单保存串行执行，再检查范围，防止覆盖管理员正在调整的名单。
             var current = persistence.lockMatchingTraining(id, owner, com.aiquestion.repository.RepositoryRows.nullableLong(employee.get("department_id")));
-            if (current.isEmpty())
+            if (current.isEmpty()) {
+                if (batch != null) HrLog.info(owner, "hr.assignment skipped batch={} employeeId={} trainingId={} reason=scope_changed", batch, employeeId, id);
                 continue;
+            }
             Long exam = current.get(0).get("assessment_id") instanceof Number n ? n.longValue() : null;
-            if (eligibility.excludedEmployees(exam, owner, id).contains(employeeId))
+            if (eligibility.excludedEmployees(exam, owner, id).contains(employeeId)) {
+                if (batch != null) HrLog.info(owner, "hr.assignment skipped batch={} employeeId={} trainingId={} reason=excluded", batch, employeeId, id);
                 continue;
-            if (!eligibility.bind(exam, owner, id, employeeId))
+            }
+            if (!eligibility.bind(exam, owner, id, employeeId)) {
+                if (batch != null) HrLog.info(owner, "hr.assignment skipped batch={} employeeId={} trainingId={} reason=ineligible", batch, employeeId, id);
                 continue;
-            persistence.insertAudienceIfAbsent(id, employeeId, (String) employee.get("name"), (String) employee.get("phone"), com.aiquestion.repository.RepositoryRows.nullableLong(employee.get("department_id")), (String) employee.get("department_name"), id, employeeId);
+            }
+            int added = persistence.insertAudienceIfAbsent(id, employeeId, (String) employee.get("name"), (String) employee.get("phone"), com.aiquestion.repository.RepositoryRows.nullableLong(employee.get("department_id")), (String) employee.get("department_name"), id, employeeId);
+            if (batch != null) HrLog.info(owner, "hr.assignment batch={} employeeId={} trainingId={} examId={} added={}", batch, employeeId, id, exam, added);
         }
     }
 }

@@ -29,6 +29,13 @@ public class PreOnboardingIntegrationController {
     this.accounts = accounts;
   }
 
+  @ExceptionHandler(org.springframework.web.bind.MethodArgumentNotValidException.class)
+  @ResponseStatus(HttpStatus.BAD_REQUEST)
+  public ApiResponse<Void> invalid(org.springframework.web.bind.MethodArgumentNotValidException error) {
+    service.logInvalidFields(error.getBindingResult());
+    return ApiResponse.fail(com.aiquestion.common.ErrorCode.VALIDATION_ERROR, "请求参数不完整或格式错误");
+  }
+
   @PostMapping("/employees")
   @ResponseStatus(HttpStatus.OK)
   public ApiResponse<Map<String, Object>> push(
@@ -47,6 +54,8 @@ public class PreOnboardingIntegrationController {
       @RequestHeader(value = "Authorization", required = false) String authorization) {
     var identity = accounts.requireAdministrator(authorization);
     int affected = persistence.resetCallbackForRetry(identity.enterpriseId(), id);
+    org.slf4j.LoggerFactory.getLogger(PreOnboardingIntegrationController.class).info(
+        "hr.callback manual_retry ownerId={} taskId={} recorded={}", identity.enterpriseId(), id, affected);
     if (affected == 0) throw new com.aiquestion.common.BusinessException(com.aiquestion.common.ErrorCode.NOT_FOUND, "失败回传任务不存在或当前不可重试");
     return ApiResponse.ok(Map.of("taskId", id, "status", "PENDING", "message", "任务已恢复，将在下一次回传扫描时重试"));
   }

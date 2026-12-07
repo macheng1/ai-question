@@ -45,11 +45,16 @@ public class LaixinTokenService {
 
   public synchronized String getToken() {
     String cached = redis.get(CACHE_KEY, String.class);
-    if (cached != null && !cached.isBlank()) return cached;
+    if (cached != null && !cached.isBlank()) {
+      log.info("hr.oauth token_source=cache");
+      return cached;
+    }
     if (authorizeUrl.isBlank() || tokenUrl.isBlank() || corpId.isBlank() || appKey.isBlank() || appSecret.isBlank()) {
       throw new IllegalStateException("镭芯 OAuth 配置不完整");
     }
+    log.info("hr.oauth stage=authorize");
     String code = requestCode();
+    log.info("hr.oauth stage=exchange");
     String token = requestAccessToken(code);
     redis.set(CACHE_KEY, token, TOKEN_TTL);
     log.info("镭芯 access_token 获取成功，已写入 Redis，TTL={} 秒", TOKEN_TTL.toSeconds());
@@ -93,7 +98,9 @@ public class LaixinTokenService {
   private static void ensureSuccess(Map<?, ?> response, String operation) {
     String errcode = text(response, "errcode");
     if (!errcode.isBlank() && !"0".equals(errcode)) {
-      throw new IllegalStateException(operation + "失败: errcode=" + errcode + ", errmsg=" + text(response, "errmsg"));
+      String code = errcode.matches("-?[0-9]{1,10}") ? errcode : "unknown";
+      log.warn("hr.oauth rejected operation={} code={}", operation, code);
+      throw new IllegalStateException(operation + "失败: errcode=" + code);
     }
   }
 

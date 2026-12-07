@@ -7,24 +7,32 @@
     LEFT JOIN pre_onboarding_batch b ON b.id=x.batch_id AND b.enterprise_id=e.created_by
     WHERE e.id=#{employeeId} AND e.data_source='THIRD_PARTY' ORDER BY x.id DESC LIMIT 1
   </select>
-  <select id="findRequiredExamIds" resultType="java.util.LinkedHashMap">
-    SELECT DISTINCT t.assessment_id taskId
-    FROM training t JOIN training_audience a ON a.training_id=t.id
-    WHERE a.employee_id=#{employeeId} AND t.requirement_type='REQUIRED' AND t.category='ONBOARDING' AND t.assessment_id IS NOT NULL
+  <sql id="requiredAudience">
+    FROM training t JOIN training_audience ta ON ta.training_id=t.id
+    JOIN assessment_task exam ON exam.id=t.assessment_id
+    WHERE t.requirement_type='REQUIRED' AND t.category='ONBOARDING'
+  </sql>
+  <select id="findRequiredExams" resultType="java.util.LinkedHashMap">
+    SELECT DISTINCT exam.id taskId, exam.allow_retake allowRetake, exam.max_attempts maxAttempts,
+           (exam.status='ENDED' OR exam.end_at &lt;= CURRENT_TIMESTAMP(3)) expired
+    <include refid="requiredAudience"/> AND ta.employee_id=#{employeeId}
   </select>
-  <select id="findRequiredExam" resultType="java.util.LinkedHashMap">
-    SELECT DISTINCT t.assessment_id taskId,at.allow_retake allowRetake,at.max_attempts maxAttempts
-    FROM training t
-    JOIN training_audience a ON a.training_id=t.id
-    JOIN assessment_task at ON at.id=t.assessment_id
-    WHERE a.employee_id=#{employeeId} AND t.requirement_type='REQUIRED' AND t.category='ONBOARDING'
-      AND t.assessment_id=#{taskId}
+  <select id="findLatestAttempt" resultType="java.util.LinkedHashMap">
+    SELECT a.status,a.passed,(<include refid="com.aiquestion.repository.PublicExamRepository.employeeAttemptCount"/>) attemptCount
+    <include refid="com.aiquestion.repository.PublicExamRepository.employeeAttempts"/>
+    ORDER BY a.id DESC LIMIT 1
   </select>
-  <select id="findExamResults" resultType="java.util.LinkedHashMap">
-    SELECT a.status,a.passed,a.attempt_no attemptNo,a.submitted_at submittedAt
-    FROM assessment_attempt a JOIN assessment_participant p ON p.id=a.participant_id
-    WHERE p.task_id=#{taskId} AND p.employee_id=#{employeeId} AND a.status='SUBMITTED'
-    ORDER BY a.attempt_no DESC LIMIT 1
+  <select id="findExpiredCandidates" resultType="java.util.LinkedHashMap">
+    SELECT ta.employee_id employeeId, MIN(exam.id) taskId
+    <include refid="requiredAudience"/>
+      AND ta.employee_id &gt; #{afterEmployee}
+      AND (exam.status='ENDED' OR exam.end_at &lt;= CURRENT_TIMESTAMP(3))
+      AND EXISTS (SELECT 1 FROM organization_employee e WHERE e.id=ta.employee_id AND e.data_source='THIRD_PARTY')
+      AND (SELECT a.status='SUBMITTED' AND a.passed=0
+           FROM assessment_participant p JOIN assessment_attempt a ON a.participant_id=p.id
+           WHERE p.employee_id=ta.employee_id AND a.task_id=exam.id ORDER BY a.id DESC LIMIT 1)
+      AND NOT EXISTS (SELECT 1 FROM pre_onboarding_callback_task c WHERE c.employee_id=ta.employee_id AND c.result='FAIL')
+    GROUP BY ta.employee_id ORDER BY ta.employee_id LIMIT #{limit}
   </select>
   <select id="findCallbackTask" resultType="java.util.LinkedHashMap">
     SELECT result,status FROM pre_onboarding_callback_task WHERE employee_id=#{employeeId}
@@ -35,6 +43,6 @@
   <update id="updateCallbackTask">
     UPDATE pre_onboarding_callback_task
     SET request_id=#{requestId},result=#{result},payload_json=CAST(#{payload} AS JSON),status='PENDING',retry_count=0,next_retry_at=CURRENT_TIMESTAMP(3),failed_at=NULL,failure_notified_at=NULL,last_http_status=NULL,last_error=NULL,sent_at=NULL
-    WHERE employee_id=#{employeeId}
+    WHERE employee_id=#{employeeId} AND result &lt;&gt; #{result}
   </update>
 </mapper>

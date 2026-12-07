@@ -33,7 +33,7 @@ class PreOnboardingFailureNotificationServiceTest {
     service.notifyFailedCallbacks();
 
     verify(mailer).sendPlainText(eq("ops@example.com"), eq("【e-learning】镭芯培训状态回传失败汇总"),
-        argThat(body -> body.contains("张三") && body.contains("138****0000")
+        argThat(body -> body.contains("张三") && body.contains("138****8000")
             && body.contains("callback-tasks/{任务ID}/retry")));
     verify(repository).markFailureNotified(7L);
     verify(repository, never()).clearFailureNotification(anyLong());

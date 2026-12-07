@@ -60,6 +60,8 @@ class MyBatisMigrationIntegrationTest {
   @Autowired PreparedTrainingVideos preparedVideos;
   @Autowired TrainingCopyService copies;
   @Autowired RequiredTrainingAssignmentService automaticAssignments;
+  @Autowired PreOnboardingExpiryJob expiryJob;
+  @Autowired PreOnboardingResultService hrResults;
   @Autowired CandidateLearningService learning;
   @Autowired MaterialLearningService reading;
   @Autowired TrainingMaterialService trainingMaterials;
@@ -505,6 +507,101 @@ class MyBatisMigrationIntegrationTest {
     mvc.perform(get("/public/exams/" + exam).param("attemptId", Long.toString(attempt))).andExpect(status().isUnauthorized());
     String foreign = "Bearer " + tokens.issue(new AccountIdentity(employee + 999999, AccountType.EMPLOYEE, owner)).accessToken();
     mvc.perform(get("/public/exams/attempts/" + attempt + "/result").header("Authorization", foreign)).andExpect(status().isUnauthorized());
+  }
+
+  @Autowired BackendLogService operationsLogs;
+  @Autowired PreOnboardingIntegrationRepository onboardingRepo;
+
+  @Test void hrBatchDiagnosticsLinkRowsToTransactionOutcomeWithoutLoggingPersonalData() {
+    jdbc.update("INSERT INTO organization_department(created_by,name) VALUES(?,'待入职')", owner);
+    var hr = new PreOnboardingIntegrationService(onboardingRepo, automaticAssignments, owner, "", "");
+    var input = new PreOnboardingIntegrationService.EmployeeInput("external-private", "日志测试",
+        "13601234567", "private@example.com", null, null);
+    var tx = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+    var batch = (String) tx.execute(st -> hr.push("hr", List.of(input, input))).data().get("batchCode");
+    var entries = operationsLogs.read(owner, 0, null, batch, null, 100).entries().toString();
+    assertTrue(entries.contains("row=2 reason=invalid_or_duplicate"));
+    assertTrue(entries.contains("created=1 updated=0 failed=1"));
+    assertTrue(entries.contains("hr.transaction committed"));
+    assertFalse(entries.contains(input.phone()));
+    assertFalse(entries.contains(input.email()));
+    assertFalse(entries.contains(input.externalUserId()));
+    tx.executeWithoutResult(st -> {
+      hr.push("hr", List.of(input));
+      st.setRollbackOnly();
+    });
+    assertFalse(operationsLogs.read(owner, 0, "WARN", "hr.transaction incomplete", null, 100).entries().isEmpty());
+  }
+
+  private void linkHrTraining(long exam) throws Exception {
+    long training = createTraining(null, false);
+    jdbc.update("UPDATE training SET assessment_id=?,category='ONBOARDING',requirement_type='REQUIRED' WHERE id=?", exam, training);
+    jdbc.update("UPDATE organization_employee SET data_source='THIRD_PARTY' WHERE id=?", employee);
+  }
+
+  private List<String> hrCallbacks() {
+    return jdbc.queryForList("SELECT result FROM pre_onboarding_callback_task WHERE employee_id=?", String.class, employee);
+  }
+
+  private long hrAttempt(long exam, String status, boolean passed) {
+    long participant = insert("INSERT INTO assessment_participant(task_id,employee_id,candidate_name,phone) VALUES(?,?,'测试学员',?)", exam, employee, phone);
+    return insert("INSERT INTO assessment_attempt(task_id,participant_id,attempt_no,status,passed,started_at) VALUES(?,?,1,?,?,CURRENT_TIMESTAMP(3))",
+        exam, participant, status, passed);
+  }
+
+  @Test void hrCountsRetakesAcrossHistoricalRostersAndKeepsCallbackRetries() throws Exception {
+    long exam = createExam();
+    linkHrTraining(exam);
+    jdbc.update("UPDATE assessment_task SET allow_retake=TRUE,max_attempts=2 WHERE id=?", exam);
+    hrAttempt(exam, "SUBMITTED", false);
+    hrResults.onExamSubmitted(employee, exam);
+    assertTrue(hrCallbacks().isEmpty());
+    long second = hrAttempt(exam, "SUBMITTED", false);
+    hrResults.onExamSubmitted(employee, exam);
+    assertEquals(List.of("FAIL"), hrCallbacks());
+    jdbc.update("UPDATE pre_onboarding_callback_task SET status='FAILED',retry_count=5 WHERE employee_id=?", employee);
+    hrResults.onExamSubmitted(employee, exam);
+    assertEquals(5, jdbc.queryForObject("SELECT retry_count FROM pre_onboarding_callback_task WHERE employee_id=?", Integer.class, employee));
+    jdbc.update("UPDATE assessment_attempt SET passed=TRUE WHERE id=?", second);
+    hrResults.onExamSubmitted(employee, exam);
+    assertEquals(List.of("PASS"), hrCallbacks());
+  }
+
+  @Test void hrRetakePassesThroughNormalSubmissionAndRepeatedSubmissionKeepsTask() throws Exception {
+    long exam = createExam();
+    long question = examQuestion(exam);
+    linkHrTraining(exam);
+    jdbc.update("UPDATE assessment_task SET allow_retake=TRUE,max_attempts=2 WHERE id=?", exam);
+    long first = startAttempt(exam, "测试学员", phone);
+    publicExams.answer(first, question, new com.aiquestion.controller.PublicExamController.AnswerCommand("B"));
+    assertEquals(false, publicExams.submit(first).data().get("passed"));
+    assertTrue(hrCallbacks().isEmpty());
+    long retake = startAttempt(exam, "测试学员", phone);
+    publicExams.answer(retake, question, new com.aiquestion.controller.PublicExamController.AnswerCommand("A"));
+    assertEquals(true, publicExams.submit(retake).data().get("passed"));
+    assertEquals(List.of("PASS"), hrCallbacks());
+    jdbc.update("UPDATE pre_onboarding_callback_task SET retry_count=2 WHERE employee_id=?", employee);
+    publicExams.submit(retake);
+    hrResults.onExamSubmitted(employee, exam);
+    assertEquals(2, jdbc.queryForObject("SELECT retry_count FROM pre_onboarding_callback_task WHERE employee_id=?", Integer.class, employee));
+  }
+
+  @Test void hrCatchesUpAfterDeadlineAndWaitsForUnfinishedWork() throws Exception {
+    long exam = createExam();
+    linkHrTraining(exam);
+    jdbc.update("UPDATE assessment_task SET allow_retake=TRUE,max_attempts=3,end_at=DATE_SUB(CURRENT_TIMESTAMP(3),INTERVAL 1 HOUR) WHERE id=?", exam);
+    expiryJob.reconcile();
+    assertTrue(hrCallbacks().isEmpty());
+    hrAttempt(exam, "SUBMITTED", false);
+    long second = hrAttempt(exam, "PENDING_REVIEW", false);
+    hrResults.onExamSubmitted(employee, exam);
+    expiryJob.reconcile();
+    assertTrue(hrCallbacks().isEmpty());
+    jdbc.update("UPDATE assessment_attempt SET status='SUBMITTED' WHERE id=?", second);
+    expiryJob.reconcile();
+    assertEquals(List.of("FAIL"), hrCallbacks());
+    expiryJob.reconcile();
+    assertEquals(List.of("FAIL"), hrCallbacks());
   }
 
   @Test void duplicateHistoricalParticipantRowsShareResumeReviewAndRetakeQuota() throws Exception {
@@ -2566,9 +2663,11 @@ class MyBatisMigrationIntegrationTest {
     assertEquals("My Answer, a B!",qs.get(0).path("answer").asText());
     assertEquals("Alpha beta",qs.get(0).path("referenceAnswer").asText());
     assertEquals("原题",qs.get(0).path("stem").asText());
+    linkHrTraining(exam);
     mvc.perform(put(queue+"/"+attempt).header("Authorization",authorization).contentType(MediaType.APPLICATION_JSON)
         .content(json.writeValueAsString(Map.of(essay,56)))).andExpect(status().isBadRequest());
     request(put(queue+"/"+attempt).header("Authorization",authorization),Map.of(essay,25));
+    assertEquals(List.of("PASS"), hrCallbacks());
     var result=publicExams.result(attempt).data();
     assertEquals(70,((Number)result.get("score")).intValue());
     assertEquals(70,statisticsDetail(exam,false).path("overview").path("averageScore").asInt());

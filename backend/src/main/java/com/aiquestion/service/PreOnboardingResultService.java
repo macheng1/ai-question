@@ -1,6 +1,7 @@
 package com.aiquestion.service;
 
 import com.aiquestion.repository.PreOnboardingResultRepository;
+import com.aiquestion.repository.RepositoryRows;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.OffsetDateTime;
 import java.util.*;
@@ -19,36 +20,44 @@ public class PreOnboardingResultService {
 
   @Transactional
   public void onExamSubmitted(long employeeId, long taskId) {
+    evaluate(employeeId, taskId, "submission");
+  }
+
+  @Transactional
+  public void evaluate(long employeeId, long taskId, String trigger) {
     var employeeRows = persistence.findEmployee(employeeId);
     if (employeeRows.isEmpty()) return;
     var employee = employeeRows.get(0);
-    var required = persistence.findRequiredExamIds(employeeId);
-    if (required.isEmpty()) return;
-    boolean allCompleted = true;
+    long owner = RepositoryRows.longValue(employee, "enterpriseId");
+    var required = persistence.findRequiredExams(employeeId);
+    if (required.stream().noneMatch(exam -> RepositoryRows.longValue(exam, "taskId") == taskId)) return;
+    HrLog.info(owner, "hr.result evaluating batch={} employeeId={} examId={} trigger={} requiredExams={}",
+        employee.get("batchCode"), employeeId, taskId, trigger, required.size());
     boolean allPassed = true;
-    boolean submittedTaskIsRequired = false;
     for (var exam : required) {
-      long id = ((Number) exam.get("taskId")).longValue();
-      if (id == taskId) submittedTaskIsRequired = true;
-      var configRows = persistence.findRequiredExam(employeeId, id);
-      var results = persistence.findExamResults(employeeId, id);
-      if (results.isEmpty()) { allCompleted = false; break; }
-      Object passed = results.get(0).get("passed");
-      boolean examPassed = passed instanceof Boolean b ? b : "1".equals(String.valueOf(passed));
-      int attemptNo = ((Number) results.get(0).getOrDefault("attemptNo", 1)).intValue();
-      Object allowRetakeValue = configRows.isEmpty() ? false : configRows.get(0).getOrDefault("allowRetake", false);
-      boolean allowRetake = allowRetakeValue instanceof Boolean b
-          ? b : "1".equals(String.valueOf(allowRetakeValue)) || Boolean.parseBoolean(String.valueOf(allowRetakeValue));
-      Object maxAttemptsValue = configRows.isEmpty() ? 1 : configRows.get(0).getOrDefault("maxAttempts", 1);
-      int maxAttempts = maxAttemptsValue instanceof Number n ? n.intValue() : Integer.parseInt(String.valueOf(maxAttemptsValue));
-      if (!examPassed && allowRetake && attemptNo < maxAttempts) { allCompleted = false; break; }
-      if (!examPassed) allPassed = false;
+      var attempts = persistence.findLatestAttempt(employeeId, RepositoryRows.longValue(exam, "taskId"));
+      // 新一轮正在作答或待阅时，不能用上一轮成绩提前结算。
+      if (attempts.isEmpty() || !"SUBMITTED".equals(attempts.get(0).get("status"))) {
+        HrLog.info(owner, "hr.result waiting employeeId={} examId={} reason={}", employeeId, exam.get("taskId"),
+            attempts.isEmpty() ? "not_started" : attempts.get(0).get("status"));
+        return;
+      }
+      var latest = attempts.get(0);
+      if (RepositoryRows.booleanValue(latest, "passed")) continue;
+      if (RepositoryRows.booleanValue(exam, "allowRetake") && !RepositoryRows.booleanValue(exam, "expired")
+          && RepositoryRows.intValue(latest, "attemptCount") < RepositoryRows.intValue(exam, "maxAttempts")) {
+        HrLog.info(owner, "hr.result waiting employeeId={} examId={} reason=retake_available used={} limit={}",
+            employeeId, exam.get("taskId"), latest.get("attemptCount"), exam.get("maxAttempts"));
+        return;
+      }
+      allPassed = false;
     }
-    if (!submittedTaskIsRequired || !allCompleted) return;
     String result = allPassed ? "PASS" : "FAIL";
     var existingTasks = persistence.findCallbackTask(employeeId);
-    if (!existingTasks.isEmpty() && result.equals(String.valueOf(existingTasks.get(0).get("result")))
-        && "SENT".equals(String.valueOf(existingTasks.get(0).get("status")))) return;
+    if (!existingTasks.isEmpty() && result.equals(existingTasks.get(0).get("result"))) {
+      HrLog.info(owner, "hr.result unchanged employeeId={} result={} callbackStatus={}", employeeId, result, existingTasks.get(0).get("status"));
+      return;
+    }
     String batchCode = String.valueOf(employee.getOrDefault("batchCode", ""));
     String requestId = "AIQ-RESULT-" + employeeId + "-" + taskId + "-" + System.currentTimeMillis();
     Map<String, Object> identity = new LinkedHashMap<>();
@@ -63,9 +72,12 @@ public class PreOnboardingResultService {
       String json = mapper.writeValueAsString(payload);
       if (persistence.updateCallbackTask(employeeId, requestId, result, json) == 0)
         persistence.insertCallbackTask(((Number) employee.get("enterpriseId")).longValue(), employeeId, batchCode, requestId, result, json);
+      HrLog.info(owner, "hr.result queued batch={} employeeId={} examId={} requestId={} result={}", batchCode, employeeId, taskId, requestId, result);
+      HrLog.transaction(owner, "callback", requestId);
     } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
       throw new IllegalStateException("无法生成结果回传任务", e);
     } catch (org.springframework.dao.DuplicateKeyException ignored) {
+      HrLog.info(owner, "hr.result duplicate employeeId={} requestId={}", employeeId, requestId);
       // A unique employee callback task makes the completion hook idempotent.
     }
   }
