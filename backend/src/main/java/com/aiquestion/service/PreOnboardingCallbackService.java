@@ -57,17 +57,17 @@ public class PreOnboardingCallbackService {
       int retries = ((Number) task.getOrDefault("retryCount", 0)).intValue();
       try {
         send(task, false);
-        persistence.markCallbackSent(id);
+        persistence.markCallbackSent(id, String.valueOf(task.get("requestId")));
       } catch (LaixinUnauthorizedException e) {
         tokenService.invalidate();
         try {
           send(task, true);
-          persistence.markCallbackSent(id);
+          persistence.markCallbackSent(id, String.valueOf(task.get("requestId")));
         } catch (Exception retryError) {
-          retry(id, retries, retryError);
+          retry(id, String.valueOf(task.get("requestId")), retries, retryError);
         }
       } catch (Exception e) {
-        retry(id, retries, e);
+        retry(id, String.valueOf(task.get("requestId")), retries, e);
       }
     }
   }
@@ -99,9 +99,9 @@ public class PreOnboardingCallbackService {
         task.get("id"), mask(phone), result, refreshed);
   }
 
-  private void retry(long id, int retries, Exception error) {
+  private void retry(long id, String requestId, int retries, Exception error) {
     String message = error.getMessage() == null ? "回传失败" : error.getMessage();
-    persistence.markCallbackRetry(id, retries + 1, error instanceof LaixinUnauthorizedException ? 401 : null,
+    persistence.markCallbackRetry(id, requestId, retries + 1, error instanceof LaixinUnauthorizedException ? 401 : null,
         message.substring(0, Math.min(900, message.length())));
     log.warn("镭芯培训状态回传失败: taskId={}, retryCount={}, error={}", id, retries + 1, message);
   }

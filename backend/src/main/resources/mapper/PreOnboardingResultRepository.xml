@@ -12,11 +12,22 @@
     FROM training t JOIN training_audience a ON a.training_id=t.id
     WHERE a.employee_id=#{employeeId} AND t.requirement_type='REQUIRED' AND t.category='ONBOARDING' AND t.assessment_id IS NOT NULL
   </select>
+  <select id="findRequiredExam" resultType="java.util.LinkedHashMap">
+    SELECT DISTINCT t.assessment_id taskId,at.allow_retake allowRetake,at.max_attempts maxAttempts
+    FROM training t
+    JOIN training_audience a ON a.training_id=t.id
+    JOIN assessment_task at ON at.id=t.assessment_id
+    WHERE a.employee_id=#{employeeId} AND t.requirement_type='REQUIRED' AND t.category='ONBOARDING'
+      AND t.assessment_id=#{taskId}
+  </select>
   <select id="findExamResults" resultType="java.util.LinkedHashMap">
     SELECT a.status,a.passed,a.attempt_no attemptNo,a.submitted_at submittedAt
     FROM assessment_attempt a JOIN assessment_participant p ON p.id=a.participant_id
     WHERE p.task_id=#{taskId} AND p.employee_id=#{employeeId} AND a.status='SUBMITTED'
     ORDER BY a.attempt_no DESC LIMIT 1
+  </select>
+  <select id="findCallbackTask" resultType="java.util.LinkedHashMap">
+    SELECT result,status FROM pre_onboarding_callback_task WHERE employee_id=#{employeeId}
   </select>
   <insert id="insertCallbackTask">
     INSERT INTO pre_onboarding_callback_task(enterprise_id,employee_id,batch_code,request_id,result,payload_json,next_retry_at) VALUES(#{enterpriseId},#{employeeId},#{batchCode},#{requestId},#{result},CAST(#{payload} AS JSON),CURRENT_TIMESTAMP(3))

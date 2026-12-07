@@ -22,10 +22,10 @@ public interface PreOnboardingIntegrationRepository {
   int insertCallbackTask(@Param("enterpriseId") long enterpriseId, @Param("employeeId") long employeeId, @Param("batchCode") String batchCode, @Param("requestId") String requestId, @Param("result") String result, @Param("payload") String payload);
   int updateCallbackTask(@Param("employeeId") long employeeId, @Param("requestId") String requestId, @Param("result") String result, @Param("payload") String payload);
   List<Map<String, Object>> findPendingCallbacks(@Param("limit") int limit);
-  int markCallbackSent(@Param("id") long id);
-  int markCallbackRetry(@Param("id") long id, @Param("retryCount") int retryCount, @Param("httpStatus") Integer httpStatus, @Param("error") String error);
-  List<Map<String, Object>> findFailedCallbacksForNotification(@Param("start") String start, @Param("end") String end);
+  int markCallbackSent(@Param("id") long id, @Param("requestId") String requestId);
+  int markCallbackRetry(@Param("id") long id, @Param("requestId") String requestId, @Param("retryCount") int retryCount, @Param("httpStatus") Integer httpStatus, @Param("error") String error);
+  List<Map<String, Object>> findFailedCallbacksForNotification();
   int markFailureNotified(@Param("id") long id);
   int clearFailureNotification(@Param("id") long id);
-  int resetCallbackForRetry(@Param("id") long id);
+  int resetCallbackForRetry(@Param("enterpriseId") long enterpriseId, @Param("id") long id);
 }

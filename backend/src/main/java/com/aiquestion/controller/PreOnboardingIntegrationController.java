@@ -45,8 +45,8 @@ public class PreOnboardingIntegrationController {
   public ApiResponse<Map<String, Object>> retry(
       @PathVariable long id,
       @RequestHeader(value = "Authorization", required = false) String authorization) {
-    accounts.requireAdministrator(authorization);
-    int affected = persistence.resetCallbackForRetry(id);
+    var identity = accounts.requireAdministrator(authorization);
+    int affected = persistence.resetCallbackForRetry(identity.enterpriseId(), id);
     if (affected == 0) throw new com.aiquestion.common.BusinessException(com.aiquestion.common.ErrorCode.NOT_FOUND, "失败回传任务不存在或当前不可重试");
     return ApiResponse.ok(Map.of("taskId", id, "status", "PENDING", "message", "任务已恢复，将在下一次回传扫描时重试"));
   }

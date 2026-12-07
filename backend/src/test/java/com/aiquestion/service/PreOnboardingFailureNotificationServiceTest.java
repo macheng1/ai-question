@@ -25,7 +25,7 @@ class PreOnboardingFailureNotificationServiceTest {
     row.put("retryCount", 5);
     row.put("lastHttpStatus", 500);
     row.put("lastError", "gateway timeout");
-    when(repository.findFailedCallbacksForNotification(any(), any())).thenReturn(List.of(row));
+    when(repository.findFailedCallbacksForNotification()).thenReturn(List.of(row));
     when(repository.markFailureNotified(7L)).thenReturn(1);
 
     var service = new PreOnboardingFailureNotificationService(repository, mailer,
@@ -44,7 +44,7 @@ class PreOnboardingFailureNotificationServiceTest {
     var repository = mock(PreOnboardingIntegrationRepository.class);
     var mailer = mock(TrainingReminderMailer.class);
     var row = Map.<String, Object>of("id", 9L, "phone", "13900139000");
-    when(repository.findFailedCallbacksForNotification(any(), any())).thenReturn(List.of(row));
+    when(repository.findFailedCallbacksForNotification()).thenReturn(List.of(row));
     when(repository.markFailureNotified(9L)).thenReturn(1);
     doThrow(new IllegalStateException("SMTP unavailable")).when(mailer)
         .sendPlainText(any(), any(), any());

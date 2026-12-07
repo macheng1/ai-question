@@ -35,9 +35,7 @@ public class PreOnboardingFailureNotificationService {
   public void notifyFailedCallbacks() {
     if (recipients.isBlank()) return;
     LocalDate today = LocalDate.now(ZONE);
-    String start = today.atStartOfDay().toString().replace('T', ' ');
-    String end = today.plusDays(1).atStartOfDay().toString().replace('T', ' ');
-    List<Map<String, Object>> failures = persistence.findFailedCallbacksForNotification(start, end);
+    List<Map<String, Object>> failures = persistence.findFailedCallbacksForNotification();
     if (failures.isEmpty()) return;
     List<Map<String, Object>> claimed = failures.stream()
         .filter(row -> persistence.markFailureNotified(((Number) row.get("id")).longValue()) == 1).toList();
@@ -53,7 +51,7 @@ public class PreOnboardingFailureNotificationService {
   }
 
   private String buildBody(LocalDate date, List<Map<String, Object>> rows) {
-    StringBuilder body = new StringBuilder("您好，以下是 ").append(date).append(" 达到自动重试上限的镭芯培训状态回传任务：\n\n");
+    StringBuilder body = new StringBuilder("您好，以下是截至 ").append(date).append(" 当前仍未通知的镭芯培训状态回传失败任务：\n\n");
     for (Map<String, Object> row : rows) {
       body.append("任务ID：").append(row.get("id"))
           .append("，姓名：").append(row.getOrDefault("name", ""))
