@@ -114,6 +114,21 @@ public class TrainingReminderMailer {
     return failed;
   }
 
+  public void sendPlainText(String recipients, String subject, String body) {
+    if (recipients == null || recipients.isBlank()) throw new IllegalArgumentException("收件邮箱未配置");
+    if (senders.getIfAvailable() == null || host.isBlank() || !validEmail(from))
+      throw new IllegalStateException("邮件服务未配置完整");
+    var message = new SimpleMailMessage();
+    message.setFrom(from);
+    String[] addresses = java.util.Arrays.stream(recipients.split(","))
+        .map(String::trim).filter(TrainingReminderMailer::validEmail).distinct().toArray(String[]::new);
+    if (addresses.length == 0) throw new IllegalArgumentException("收件邮箱格式有误");
+    message.setTo(addresses);
+    message.setSubject(subject.replaceAll("[\\r\\n]", " "));
+    message.setText(body);
+    senders.getObject().send(message);
+  }
+
   public String sendLearnerOverdue(String email, List<java.util.Map<String,Object>> rows) {
     requireConfigured();
     var message = new SimpleMailMessage();

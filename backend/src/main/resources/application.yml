@@ -116,8 +116,28 @@ integration:
     api-key: ${PRE_ONBOARDING_API_KEY:}
     # HR 系统实际出口 IPv4 地址，多个地址使用英文逗号分隔；为空表示不启用来源 IP 限制。
     allowed-ips: ${PRE_ONBOARDING_ALLOWED_IPS:}
-    # 第三方正式结果接收接口地址；正式协议确认前留空，留空时只保存回传任务不发送。
-    callback-url: ${PRE_ONBOARDING_CALLBACK_URL:}
-    # 回传任务扫描间隔，单位毫秒；默认 60000，即每 60 秒扫描一次。
+    # 协议联调确认前保持关闭，关闭时不消费回传任务。
+    laixin-enabled: ${PRE_ONBOARDING_LAIXIN_ENABLED:false}
+    # 镭芯 OAuth 授权地址；正式环境通过环境变量注入。
+    laixin-authorize-url: ${PRE_ONBOARDING_LAIXIN_AUTHORIZE_URL:https://hr.caselatech.com:58260/papi/openapi/oauth2/authorize}
+    # 镭芯 OAuth access_token 地址；正式环境通过环境变量注入。
+    laixin-token-url: ${PRE_ONBOARDING_LAIXIN_TOKEN_URL:https://hr.caselatech.com:58260/papi/openapi/oauth2/access_token}
+    # 镭芯培训状态更新地址；正式环境通过环境变量注入。
+    laixin-callback-url: ${PRE_ONBOARDING_LAIXIN_CALLBACK_URL:https://hr.caselatech.com:58260/papi/openapi/api/ebuilder/form/formdata/v2/updateFormData/jlkpxztgx}
+    # 镭芯企业标识；不要写入代码或日志。
+    laixin-corp-id: ${PRE_ONBOARDING_LAIXIN_CORP_ID:}
+    # 镭芯应用 Key；不要写入代码或日志。
+    laixin-app-key: ${PRE_ONBOARDING_LAIXIN_APP_KEY:}
+    # 镭芯应用 Secret；不要写入代码或日志。
+    laixin-app-secret: ${PRE_ONBOARDING_LAIXIN_APP_SECRET:}
+    # 镭芯接口固定操作人 ID。
+    laixin-operator: ${PRE_ONBOARDING_LAIXIN_OPERATOR:}
+    # 镭芯接口 printCost 参数，通常为 false。
+    laixin-print-cost: ${PRE_ONBOARDING_LAIXIN_PRINT_COST:false}
     # 回传任务扫描间隔，单位毫秒；默认 60000，即每 60 秒扫描一次。
     callback-interval-ms: ${PRE_ONBOARDING_CALLBACK_INTERVAL_MS:60000}
+    # 达到自动重试上限后的失败汇总收件邮箱，多个邮箱用英文逗号分隔。
+    failure-notify-to: ${PRE_ONBOARDING_FAILURE_NOTIFY_TO:}
+    # 失败汇总通知时间，当前定时任务默认每天 21:00（中国时区）。
+    failure-notify-time: ${PRE_ONBOARDING_FAILURE_NOTIFY_TIME:21:00}
+    failure-notify-cron: ${PRE_ONBOARDING_FAILURE_NOTIFY_CRON:0 0 21 * * *}

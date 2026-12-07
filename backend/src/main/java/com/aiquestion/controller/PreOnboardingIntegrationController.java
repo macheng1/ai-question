@@ -1,7 +1,9 @@
 package com.aiquestion.controller;
 
 import com.aiquestion.common.ApiResponse;
+import com.aiquestion.service.AccountService;
 import com.aiquestion.service.PreOnboardingIntegrationService;
+import com.aiquestion.repository.PreOnboardingIntegrationRepository;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -17,8 +19,15 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/integration/pre-onboarding")
 public class PreOnboardingIntegrationController {
   private final PreOnboardingIntegrationService service;
+  private final PreOnboardingIntegrationRepository persistence;
+  private final AccountService accounts;
 
-  public PreOnboardingIntegrationController(PreOnboardingIntegrationService service) { this.service = service; }
+  public PreOnboardingIntegrationController(PreOnboardingIntegrationService service,
+      PreOnboardingIntegrationRepository persistence, AccountService accounts) {
+    this.service = service;
+    this.persistence = persistence;
+    this.accounts = accounts;
+  }
 
   @PostMapping("/employees")
   @ResponseStatus(HttpStatus.OK)
@@ -28,6 +37,18 @@ public class PreOnboardingIntegrationController {
       @Valid @RequestBody EmployeePushCommand command) {
     service.authenticate(apiKey, request.getRemoteAddr());
     return service.push(command.sourceSystem(), command.employees().stream().map(EmployeeInput::from).toList());
+  }
+
+  /** 仅供管理员通过后端工具人工恢复失败任务，不提供前端入口。 */
+  @io.swagger.v3.oas.annotations.Hidden
+  @PostMapping("/callback-tasks/{id}/retry")
+  public ApiResponse<Map<String, Object>> retry(
+      @PathVariable long id,
+      @RequestHeader(value = "Authorization", required = false) String authorization) {
+    accounts.requireAdministrator(authorization);
+    int affected = persistence.resetCallbackForRetry(id);
+    if (affected == 0) throw new com.aiquestion.common.BusinessException(com.aiquestion.common.ErrorCode.NOT_FOUND, "失败回传任务不存在或当前不可重试");
+    return ApiResponse.ok(Map.of("taskId", id, "status", "PENDING", "message", "任务已恢复，将在下一次回传扫描时重试"));
   }
 
   public record EmployeePushCommand(
