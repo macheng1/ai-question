@@ -17,12 +17,14 @@ import { videoPlaybackUrl } from "../video-playback";
 import { apiClient } from "@/lib/api/client";
 
 export type ExamVideo = { id: number; trainingId: number; title: string; positionSeconds: number; completed: boolean; optional?: boolean };
-export type ExamLearning = { materials?: import("./TrainingMaterials").Material[]; token: string; videos: ExamVideo[]; trainings: { id: number; name: string; category?: string; requirementType?: string; surveyEnabled: boolean }[] };
+export type ExamLearning = { learnerIdentity?: { name: string; phone: string }; materials?: import("./TrainingMaterials").Material[]; token: string; videos: ExamVideo[]; trainings: { id: number; name: string; category?: string; requirementType?: string; surveyEnabled: boolean }[] };
 export const learningBase = (id:string) => Number(id)<0?`/public/courses/${-Number(id)}/learning`:`/public/exams/${id}/learning`;
 export async function loadExamLearning(examId: string, name: string, phone: string) {
   const id = Number(examId);
   await confirmLearner(id < 0 ? "TRAINING" : "EXAM", Math.abs(id), name, phone);
-  return apiClient.post<ExamLearning>(learningBase(examId), { name: name.trim(), phone: phone.trim() });
+  const learnerIdentity = { name: name.trim(), phone: phone.trim() };
+  const learning = await apiClient.post<ExamLearning>(learningBase(examId), learnerIdentity);
+  return { ...learning, learnerIdentity };
 }
 
 const STALL_RECOVERY_MS = 10_000;
@@ -238,7 +240,8 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
       synchronizing = true; setRecovering(true); element.pause();
       try {
         await savingPromise?.catch(() => {});
-        const fresh = await apiClient.post<ExamLearning>(learningBase(examId), {});
+        if (!data.learnerIdentity) throw new Error("请返回培训入口重新确认学员信息");
+        const fresh = await apiClient.post<ExamLearning>(learningBase(examId), data.learnerIdentity);
         if (!alive) return;
         const current = fresh.videos.find(v => v.id === video.id);
         if (!current) throw new Error("当前视频已不可用，请返回培训页面刷新目录");

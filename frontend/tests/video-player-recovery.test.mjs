@@ -11,6 +11,9 @@ const code=ts.transpileModule(fs.readFileSync(new URL('../features/trainings/com
 // Exercise the actual component effects with deterministic media events and network
 // responses. No production learner records or real playback are changed.
 async function harness(options={}) {
+ const entryId=Number(options.examId??6);
+ const expectedPath=entryId<0?`/public/courses/${-entryId}/learning`:`/public/exams/${entryId}/learning`;
+ const identity={name:"测试学员",phone:"13000000000"};
  let now=0,cursor=0,tree,request=0;const slots=[],effects=[],writes=[],updates=[],toasts=[];
  class Media extends EventTarget {
   currentTime=0;duration=100;readyState=1;paused=true;ended=false;seeking=false;playbackRate=1;
@@ -24,11 +27,12 @@ async function harness(options={}) {
    renderedSrc=props.src;props.ref.current=media;
  }return {type,props};};
  const react={useState(value){const i=cursor++;slots[i]??={value};return [slots[i].value,v=>{slots[i].value=typeof v==='function'?v(slots[i].value):v;}];},useRef(value){const i=cursor++;slots[i]??={current:value};return slots[i];},useEffect(fn,deps){const i=cursor++;const prev=slots[i];if(!prev||deps.some((d,j)=>d!==prev.deps[j])){effects.push(()=>{prev?.cleanup?.();slots[i]={deps,cleanup:fn()};});}}};
- const mocks={react,'../player-error':{reportPlayerError:options.report??(async()=>{}),reportPlayerStall:options.reportStall??(async()=>{})},'react/jsx-runtime':{jsx,jsxs:jsx},'next/navigation':{useRouter:()=>({push(){}})},'@/lib/duration':{formatDuration:String},'@/features/auth/learner-session':{confirmLearner:async()=>{}},'../progress-navigation':{registerProgressSaver:()=>()=>{},flushActiveProgress:async()=>{}},'../progress-queue':{createProgressQueue},'../video-progress':{...progress,retryVideoSave:(send,o)=>progress.retryVideoSave(send,{...o,wait:async()=>{}})},'../progress-transport':{nextProgressRequestId:()=>String(++request),saveLearningProgress:async(path,p)=>{writes.push(p);return options.send?options.send(p):{positionSeconds:p.position,completed:p.completed};}},'../video-playback':{videoPlaybackUrl:async()=>`video-${++ticket}`},'@/lib/api/client':{apiClient:{post:async(path,body)=>{assert.deepEqual(body,{});return {token:'token',videos:[{id:1,title:'one',positionSeconds:20,completed:false}],trainings:[]};}}}};
+ const mocks={react,'../player-error':{reportPlayerError:options.report??(async()=>{}),reportPlayerStall:options.reportStall??(async()=>{})},'react/jsx-runtime':{jsx,jsxs:jsx},'next/navigation':{useRouter:()=>({push(){}})},'@/lib/duration':{formatDuration:String},'@/features/auth/learner-session':{confirmLearner:async()=>{}},'../progress-navigation':{registerProgressSaver:()=>()=>{},flushActiveProgress:async()=>{}},'../progress-queue':{createProgressQueue},'../video-progress':{...progress,retryVideoSave:(send,o)=>progress.retryVideoSave(send,{...o,wait:async()=>{}})},'../progress-transport':{nextProgressRequestId:()=>String(++request),saveLearningProgress:async(path,p)=>{writes.push(p);return options.send?options.send(p):{positionSeconds:p.position,completed:p.completed};}},'../video-playback':{videoPlaybackUrl:async()=>`video-${++ticket}`},'@/lib/api/client':{apiClient:{post:async(path,body)=>{assert.deepEqual(body,identity);assert.equal(path,expectedPath);return {token:'token',videos:[{id:1,title:'one',positionSeconds:20,completed:false}],trainings:[]};}}}};
  const semi=new Proxy({Layout:{Content:'Content'},Typography:{Title:'Title'},Toast:{error:m=>toasts.push(m),warning:m=>toasts.push(m),info:m=>toasts.push(m)}},{get:(o,k)=>o[k]??k});
  const module={exports:{}};
  new Function('require','module','exports','performance','document','window',code)(id=>id==='@douyinfe/semi-ui'?semi:id==='@douyinfe/semi-icons'?new Proxy({},{get:(_,k)=>k}):mocks[id]??(()=>{throw Error(id);})(),module,module.exports,{now:()=>now},doc,win);
- const props={reviewTrainingId:options.reviewTrainingId,examId:options.examId??'6',data:{token:'token',videos:[{id:1,title:'one',positionSeconds:10,completed:false},{id:2,title:'two',positionSeconds:0,completed:false}],trainings:[]},onProgress:v=>updates.push(v),onBack(){},onContinue(){},starting:false};
+ const session=options.reviewTrainingId?{}:await module.exports.loadExamLearning(options.examId??'6',' '+identity.name,identity.phone+' ');
+ const props={reviewTrainingId:options.reviewTrainingId,examId:options.examId??'6',data:{...session,token:'token',videos:[{id:1,title:'one',positionSeconds:10,completed:false},{id:2,title:'two',positionSeconds:0,completed:false}],trainings:[]},onProgress:v=>updates.push(v),onBack(){},onContinue(){},starting:false};
  const settle=async()=>{for(let i=0;i<30;i++)await Promise.resolve();};
  const render=async()=>{cursor=0;tree=module.exports.ExamTrainingVideos(props);while(effects.length)effects.shift()();await settle();};
  const text=n=>n==null||typeof n==='boolean'?'':Array.isArray(n)?n.map(text).join(''):typeof n==='object'?(text(n.props?.description)+text(n.props?.children)):String(n);
@@ -137,8 +141,8 @@ test('repeated media errors report once and do not change progress',async()=>{
  h.dispose();
 });
 
-test('learner can reload a buffering video before a media error and resume at the saved position',async()=>{
- const h=await harness();
+for(const examId of ['6','-8']) test(`learner can reload a buffering video with the confirmed identity and resume (entry ${examId})`,async()=>{
+ const h=await harness({examId});
  h.media.dispatchEvent(new Event('waiting'));
  await h.click('重新加载视频');
  await h.render();
