@@ -97,20 +97,26 @@ public class PreOnboardingIntegrationService {
         continue;
       }
       try {
+        String email = input.email() == null ? null : input.email().trim();
+        if (email != null && email.isBlank()) email = null;
+        if (email != null && email.length() > 254)
+          throw new BusinessException(ErrorCode.BAD_REQUEST, "邮箱长度不能超过254个字符");
+        if (email != null && !email.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"))
+          throw new BusinessException(ErrorCode.BAD_REQUEST, "邮箱格式不合法");
         Long employeeId = resolveEmployee(source, externalId, phone);
         String result;
         if (employeeId == null) {
           var generated = new GeneratedId();
-          persistence.insertEmployee(ownerId, departmentId, name, phone, "ACTIVE", "THIRD_PARTY", generated);
+          persistence.insertEmployee(ownerId, departmentId, name, phone, email, "ACTIVE", "THIRD_PARTY", generated);
           employeeId = generated.getId();
           if (externalId != null) persistence.insertExternalIdentity(ownerId, source, externalId, employeeId);
           created++;
           result = "CREATED";
         } else {
-          var existing = persistence.findEmployeeByPhone(phone);
-          if (externalId == null && !existing.isEmpty() && "ACTIVE".equals(String.valueOf(existing.get(0).get("status"))))
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "手机号已被在职人员使用");
-          persistence.updateEmployee(employeeId, name, phone, "ACTIVE", departmentId);
+          var existing = persistence.findEmployeeByPhone(ownerId, phone);
+          if (!existing.isEmpty() && !"THIRD_PARTY".equals(String.valueOf(existing.get(0).get("dataSource"))))
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "手机号已被非第三方人员使用");
+          persistence.updateEmployee(employeeId, name, phone, email, "ACTIVE", departmentId);
           if (externalId != null) {
             try { persistence.insertExternalIdentity(ownerId, source, externalId, employeeId); }
             catch (DuplicateKeyException ignored) { }
@@ -143,7 +149,7 @@ public class PreOnboardingIntegrationService {
       if (identities.size() > 1) throw new BusinessException(ErrorCode.BAD_REQUEST, "第三方人员 ID 无法唯一匹配");
       if (!identities.isEmpty()) return ((Number) identities.get(0).get("employeeId")).longValue();
     }
-    var employees = persistence.findEmployeeByPhone(phone);
+    var employees = persistence.findEmployeeByPhone(ownerId, phone);
     if (employees.size() > 1) throw new BusinessException(ErrorCode.BAD_REQUEST, "手机号无法唯一匹配已有人员");
     return employees.isEmpty() ? null : ((Number) employees.get(0).get("id")).longValue();
   }

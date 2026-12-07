@@ -14,12 +14,13 @@ public interface PreOnboardingIntegrationRepository {
   int updateBatchCounts(@Param("batchId") long batchId, @Param("created") int created, @Param("updated") int updated, @Param("failed") int failed);
   int completeBatch(@Param("batchId") long batchId, @Param("status") String status);
   List<Map<String, Object>> findExternalIdentity(@Param("enterpriseId") long enterpriseId, @Param("sourceSystem") String sourceSystem, @Param("externalUserId") String externalUserId);
-  List<Map<String, Object>> findEmployeeByPhone(@Param("phone") String phone);
+  List<Map<String, Object>> findEmployeeByPhone(@Param("ownerId") long ownerId, @Param("phone") String phone);
   int insertExternalIdentity(@Param("enterpriseId") long enterpriseId, @Param("sourceSystem") String sourceSystem, @Param("externalUserId") String externalUserId, @Param("employeeId") long employeeId);
   int insertBatchItem(@Param("batchId") long batchId, @Param("employeeId") Long employeeId, @Param("externalUserId") String externalUserId, @Param("name") String name, @Param("phone") String phone, @Param("result") String result, @Param("errorCode") String errorCode, @Param("errorMessage") String errorMessage);
-  int insertEmployee(@Param("enterpriseId") long enterpriseId, @Param("departmentId") long departmentId, @Param("name") String name, @Param("phone") String phone, @Param("status") String status, @Param("dataSource") String dataSource, @Param("generated") GeneratedId generated);
-  int updateEmployee(@Param("employeeId") long employeeId, @Param("name") String name, @Param("phone") String phone, @Param("status") String status, @Param("departmentId") long departmentId);
+  int insertEmployee(@Param("enterpriseId") long enterpriseId, @Param("departmentId") long departmentId, @Param("name") String name, @Param("phone") String phone, @Param("email") String email, @Param("status") String status, @Param("dataSource") String dataSource, @Param("generated") GeneratedId generated);
+  int updateEmployee(@Param("employeeId") long employeeId, @Param("name") String name, @Param("phone") String phone, @Param("email") String email, @Param("status") String status, @Param("departmentId") long departmentId);
   int insertCallbackTask(@Param("enterpriseId") long enterpriseId, @Param("employeeId") long employeeId, @Param("batchCode") String batchCode, @Param("requestId") String requestId, @Param("result") String result, @Param("payload") String payload);
+  int updateCallbackTask(@Param("employeeId") long employeeId, @Param("requestId") String requestId, @Param("result") String result, @Param("payload") String payload);
   List<Map<String, Object>> findPendingCallbacks(@Param("limit") int limit);
   int markCallbackSent(@Param("id") long id);
   int markCallbackRetry(@Param("id") long id, @Param("retryCount") int retryCount, @Param("httpStatus") Integer httpStatus, @Param("error") String error);

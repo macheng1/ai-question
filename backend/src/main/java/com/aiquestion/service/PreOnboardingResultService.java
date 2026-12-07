@@ -36,7 +36,7 @@ public class PreOnboardingResultService {
     if (!allCompleted) return;
     String result = allPassed ? "PASS" : "FAIL";
     String batchCode = String.valueOf(employee.getOrDefault("batchCode", ""));
-    String requestId = "AIQ-RESULT-" + employeeId;
+    String requestId = "AIQ-RESULT-" + employeeId + "-" + taskId + "-" + System.currentTimeMillis();
     Map<String, Object> identity = new LinkedHashMap<>();
     identity.put("externalUserId", employee.get("externalUserId"));
     identity.put("localUserIdentity", "AIQ-EMPLOYEE-" + employeeId);
@@ -46,7 +46,9 @@ public class PreOnboardingResultService {
     payload.put("requestId", requestId); payload.put("batchCode", batchCode); payload.put("userIdentity", identity);
     payload.put("result", result); payload.put("completedAt", OffsetDateTime.now().toString());
     try {
-      persistence.insertCallbackTask(((Number) employee.get("enterpriseId")).longValue(), employeeId, batchCode, requestId, result, mapper.writeValueAsString(payload));
+      String json = mapper.writeValueAsString(payload);
+      if (persistence.updateCallbackTask(employeeId, requestId, result, json) == 0)
+        persistence.insertCallbackTask(((Number) employee.get("enterpriseId")).longValue(), employeeId, batchCode, requestId, result, json);
     } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
       throw new IllegalStateException("无法生成结果回传任务", e);
     } catch (org.springframework.dao.DuplicateKeyException ignored) {

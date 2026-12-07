@@ -16,22 +16,37 @@
   <update id="updateBatchCounts">UPDATE pre_onboarding_batch SET created_count=#{created},updated_count=#{updated},failed_count=#{failed} WHERE id=#{batchId}</update>
   <update id="completeBatch">UPDATE pre_onboarding_batch SET status=#{status},completed_at=CURRENT_TIMESTAMP(3) WHERE id=#{batchId}</update>
   <select id="findExternalIdentity" resultType="java.util.LinkedHashMap">
-    SELECT local_id employeeId FROM organization_external_identity WHERE enterprise_id=#{enterpriseId} AND source_system=#{sourceSystem} AND entity_type='EMPLOYEE' AND external_id=#{externalUserId}
+    SELECT x.local_id employeeId
+    FROM organization_external_identity x
+    JOIN organization_employee e ON e.id=x.local_id AND e.created_by=x.enterprise_id
+    WHERE x.enterprise_id=#{enterpriseId}
+      AND x.source_system=#{sourceSystem}
+      AND x.entity_type='EMPLOYEE'
+      AND x.external_id=#{externalUserId}
+      AND e.data_source='THIRD_PARTY'
   </select>
   <select id="findEmployeeByPhone" resultType="java.util.LinkedHashMap">
-    SELECT id,name,phone,status,department_id departmentId FROM organization_employee WHERE phone=#{phone} LIMIT 2
+    SELECT id,name,phone,status,data_source dataSource,department_id departmentId
+    FROM organization_employee
+    WHERE created_by=#{ownerId} AND phone=#{phone}
+    LIMIT 2
   </select>
   <insert id="insertExternalIdentity">INSERT INTO organization_external_identity(enterprise_id,source_system,entity_type,external_id,local_id,last_synced_at) VALUES(#{enterpriseId},#{sourceSystem},'EMPLOYEE',#{externalUserId},#{employeeId},CURRENT_TIMESTAMP(3))</insert>
   <insert id="insertBatchItem">
     INSERT INTO pre_onboarding_batch_item(batch_id,employee_id,external_user_id,name,phone,result,error_code,error_message) VALUES(#{batchId},#{employeeId},#{externalUserId},#{name},#{phone},#{result},#{errorCode},#{errorMessage})
   </insert>
   <insert id="insertEmployee" useGeneratedKeys="true" keyProperty="generated.id" keyColumn="id">
-    INSERT INTO organization_employee(created_by,department_id,name,phone,status,data_source) VALUES(#{enterpriseId},#{departmentId},#{name},#{phone},#{status},#{dataSource})
+    INSERT INTO organization_employee(created_by,department_id,name,phone,email,status,data_source) VALUES(#{enterpriseId},#{departmentId},#{name},#{phone},#{email},#{status},#{dataSource})
   </insert>
-  <update id="updateEmployee">UPDATE organization_employee SET name=#{name},phone=#{phone},status=#{status},department_id=#{departmentId} WHERE id=#{employeeId}</update>
+  <update id="updateEmployee">UPDATE organization_employee SET name=#{name},phone=#{phone},email=COALESCE(#{email},email),status=#{status},department_id=#{departmentId} WHERE id=#{employeeId}</update>
   <insert id="insertCallbackTask">
     INSERT INTO pre_onboarding_callback_task(enterprise_id,employee_id,batch_code,request_id,result,payload_json,next_retry_at) VALUES(#{enterpriseId},#{employeeId},#{batchCode},#{requestId},#{result},CAST(#{payload} AS JSON),CURRENT_TIMESTAMP(3))
   </insert>
+  <update id="updateCallbackTask">
+    UPDATE pre_onboarding_callback_task
+    SET request_id=#{requestId},result=#{result},payload_json=CAST(#{payload} AS JSON),status='PENDING',retry_count=0,next_retry_at=CURRENT_TIMESTAMP(3),failed_at=NULL,failure_notified_at=NULL,last_http_status=NULL,last_error=NULL,sent_at=NULL
+    WHERE employee_id=#{employeeId}
+  </update>
   <select id="findPendingCallbacks" resultType="java.util.LinkedHashMap">
     SELECT id,request_id requestId,payload_json payload,retry_count retryCount FROM pre_onboarding_callback_task WHERE status='PENDING' AND (next_retry_at IS NULL OR next_retry_at&lt;=CURRENT_TIMESTAMP(3)) ORDER BY id LIMIT #{limit}
   </select>

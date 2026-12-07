@@ -11,4 +11,5 @@ public interface PreOnboardingResultRepository {
   List<Map<String, Object>> findRequiredExamIds(@Param("employeeId") long employeeId);
   List<Map<String, Object>> findExamResults(@Param("employeeId") long employeeId, @Param("taskId") long taskId);
   int insertCallbackTask(@Param("enterpriseId") long enterpriseId, @Param("employeeId") long employeeId, @Param("batchCode") String batchCode, @Param("requestId") String requestId, @Param("result") String result, @Param("payload") String payload);
+  int updateCallbackTask(@Param("employeeId") long employeeId, @Param("requestId") String requestId, @Param("result") String result, @Param("payload") String payload);
 }

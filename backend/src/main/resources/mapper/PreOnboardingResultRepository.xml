@@ -21,4 +21,9 @@
   <insert id="insertCallbackTask">
     INSERT INTO pre_onboarding_callback_task(enterprise_id,employee_id,batch_code,request_id,result,payload_json,next_retry_at) VALUES(#{enterpriseId},#{employeeId},#{batchCode},#{requestId},#{result},CAST(#{payload} AS JSON),CURRENT_TIMESTAMP(3))
   </insert>
+  <update id="updateCallbackTask">
+    UPDATE pre_onboarding_callback_task
+    SET request_id=#{requestId},result=#{result},payload_json=CAST(#{payload} AS JSON),status='PENDING',retry_count=0,next_retry_at=CURRENT_TIMESTAMP(3),failed_at=NULL,failure_notified_at=NULL,last_http_status=NULL,last_error=NULL,sent_at=NULL
+    WHERE employee_id=#{employeeId}
+  </update>
 </mapper>

@@ -15,10 +15,13 @@ import org.springframework.transaction.annotation.Transactional;
 public class ManualGradingService {
     private final ManualGradingRepository grading;
     private final PublicExamRepository exams;
+    private final PreOnboardingResultService preOnboardingResults;
 
-    public ManualGradingService(ManualGradingRepository grading, PublicExamRepository exams) {
+    public ManualGradingService(ManualGradingRepository grading, PublicExamRepository exams,
+                                PreOnboardingResultService preOnboardingResults) {
         this.grading = grading;
         this.exams = exams;
+        this.preOnboardingResults = preOnboardingResults;
     }
 
     public List<ManualGradingRepository.Pending> pending(long task, long owner) {
@@ -49,6 +52,13 @@ public class ManualGradingService {
         BigDecimal total = RepositoryRows.one(exams.sumAnswerScores(attempt));
         var row = RepositoryRows.one(exams.findAttemptForSubmission(attempt));
         BigDecimal passScore = new BigDecimal(row.get("pass_score").toString());
-        grading.finish(attempt, owner, total, total.compareTo(passScore) >= 0);
+        boolean passed = total.compareTo(passScore) >= 0;
+        grading.finish(attempt, owner, total, passed);
+        var identity = exams.findAttemptIdentity(attempt);
+        if (!identity.isEmpty()
+                && identity.get(0).get("employeeId") instanceof Number employee
+                && identity.get(0).get("taskId") instanceof Number submittedTask) {
+            preOnboardingResults.onExamSubmitted(employee.longValue(), submittedTask.longValue());
+        }
     }
 }
