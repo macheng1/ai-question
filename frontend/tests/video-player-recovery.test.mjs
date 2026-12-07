@@ -11,6 +11,9 @@ const code=ts.transpileModule(fs.readFileSync(new URL('../features/trainings/com
 // Exercise the actual component effects with deterministic media events and network
 // responses. No production learner records or real playback are changed.
 async function harness(options={}) {
+ const entryId=Number(options.examId??6);
+ const expectedPath=entryId<0?`/public/courses/${-entryId}/learning`:`/public/exams/${entryId}/learning`;
+ const identity={name:"测试学员",phone:"13000000000"};
  let now=0,cursor=0,tree,request=0;const slots=[],effects=[],writes=[],updates=[],toasts=[];
  class Media extends EventTarget {
   currentTime=0;duration=100;readyState=1;paused=true;ended=false;seeking=false;playbackRate=1;
@@ -18,16 +21,21 @@ async function harness(options={}) {
   async play(){if(options.mayPlay && !options.mayPlay())throw Error("NotAllowedError");this.paused=false;this.dispatchEvent(new Event('play'));this.dispatchEvent(new Event('playing'));}
  }
  const media=new Media(),doc=new EventTarget(),win=new EventTarget();doc.visibilityState='visible';
- const jsx=(type,props)=>{if(type==='VideoPlayer')props.ref.current=media;return {type,props};};
+ let ticket=0, renderedSrc;
+ const jsx=(type,props)=>{if(type==='VideoPlayer'){
+   if(options.reviewTrainingId && props.src!==renderedSrc){media.currentTime=0;media.readyState=0;media.paused=true;}
+   renderedSrc=props.src;props.ref.current=media;
+ }return {type,props};};
  const react={useState(value){const i=cursor++;slots[i]??={value};return [slots[i].value,v=>{slots[i].value=typeof v==='function'?v(slots[i].value):v;}];},useRef(value){const i=cursor++;slots[i]??={current:value};return slots[i];},useEffect(fn,deps){const i=cursor++;const prev=slots[i];if(!prev||deps.some((d,j)=>d!==prev.deps[j])){effects.push(()=>{prev?.cleanup?.();slots[i]={deps,cleanup:fn()};});}}};
- const mocks={react,'../player-error':{reportPlayerError:options.report??(async()=>{})},'react/jsx-runtime':{jsx,jsxs:jsx},'next/navigation':{useRouter:()=>({push(){}})},'@/lib/duration':{formatDuration:String},'@/features/auth/learner-session':{confirmLearner:async()=>{}},'../progress-navigation':{registerProgressSaver:()=>()=>{},flushActiveProgress:async()=>{}},'../progress-queue':{createProgressQueue},'../video-progress':{...progress,retryVideoSave:(send,o)=>progress.retryVideoSave(send,{...o,wait:async()=>{}})},'../progress-transport':{nextProgressRequestId:()=>String(++request),saveLearningProgress:async(path,p)=>{writes.push(p);return options.send?options.send(p):{positionSeconds:p.position,completed:p.completed};}},'../video-playback':{videoPlaybackUrl:async()=>`video-${request}`},'@/lib/api/client':{apiClient:{post:async(path,body)=>{assert.deepEqual(body,{});return {token:'token',videos:[{id:1,title:'one',positionSeconds:20,completed:false}],trainings:[]};}}}};
+ const mocks={react,'../player-error':{reportPlayerError:options.report??(async()=>{}),reportPlayerStall:options.reportStall??(async()=>{})},'react/jsx-runtime':{jsx,jsxs:jsx},'next/navigation':{useRouter:()=>({push(){}})},'@/lib/duration':{formatDuration:String},'@/features/auth/learner-session':{confirmLearner:async()=>{}},'../progress-navigation':{registerProgressSaver:()=>()=>{},flushActiveProgress:async()=>{}},'../progress-queue':{createProgressQueue},'../video-progress':{...progress,retryVideoSave:(send,o)=>progress.retryVideoSave(send,{...o,wait:async()=>{}})},'../progress-transport':{nextProgressRequestId:()=>String(++request),saveLearningProgress:async(path,p)=>{writes.push(p);return options.send?options.send(p):{positionSeconds:p.position,completed:p.completed};}},'../video-playback':{videoPlaybackUrl:async()=>`video-${++ticket}`},'@/lib/api/client':{apiClient:{post:async(path,body)=>{assert.deepEqual(body,identity);assert.equal(path,expectedPath);return {token:'token',videos:[{id:1,title:'one',positionSeconds:20,completed:false}],trainings:[]};}}}};
  const semi=new Proxy({Layout:{Content:'Content'},Typography:{Title:'Title'},Toast:{error:m=>toasts.push(m),warning:m=>toasts.push(m),info:m=>toasts.push(m)}},{get:(o,k)=>o[k]??k});
  const module={exports:{}};
  new Function('require','module','exports','performance','document','window',code)(id=>id==='@douyinfe/semi-ui'?semi:id==='@douyinfe/semi-icons'?new Proxy({},{get:(_,k)=>k}):mocks[id]??(()=>{throw Error(id);})(),module,module.exports,{now:()=>now},doc,win);
- const props={examId:options.examId??'6',data:{token:'token',videos:[{id:1,title:'one',positionSeconds:10,completed:false},{id:2,title:'two',positionSeconds:0,completed:false}],trainings:[]},onProgress:v=>updates.push(v),onBack(){},onContinue(){},starting:false};
+ const session=options.reviewTrainingId?{}:await module.exports.loadExamLearning(options.examId??'6',' '+identity.name,identity.phone+' ');
+ const props={reviewTrainingId:options.reviewTrainingId,examId:options.examId??'6',data:{...session,token:'token',videos:[{id:1,title:'one',positionSeconds:10,completed:false},{id:2,title:'two',positionSeconds:0,completed:false}],trainings:[]},onProgress:v=>updates.push(v),onBack(){},onContinue(){},starting:false};
  const settle=async()=>{for(let i=0;i<30;i++)await Promise.resolve();};
  const render=async()=>{cursor=0;tree=module.exports.ExamTrainingVideos(props);while(effects.length)effects.shift()();await settle();};
- const text=n=>n==null?'':Array.isArray(n)?n.map(text).join(''):typeof n==='object'?(text(n.props?.description)+text(n.props?.children)):String(n);
+ const text=n=>n==null||typeof n==='boolean'?'':Array.isArray(n)?n.map(text).join(''):typeof n==='object'?(text(n.props?.description)+text(n.props?.children)):String(n);
  const find=(n,label)=>{if(!n||typeof n!=='object')return; if(Array.isArray(n)){for(const x of n){const r=find(x,label);if(r)return r;}}else{if(n.type==='Button'&&text(n)===label)return n;return find(n.props?.children,label);}};
  await render();await render();await render();
  return {media,writes,updates,toasts,doc,settle,render,time(t){now=t;},async click(label){await render();const b=find(tree,label);assert.ok(b,`button ${label}`);assert.ok(!b.props.disabled);await b.props.onClick();await settle();await render();await render();},dispose(){for(const slot of slots)slot?.cleanup?.();},text:()=>text(tree)};
@@ -133,8 +141,8 @@ test('repeated media errors report once and do not change progress',async()=>{
  h.dispose();
 });
 
-test('learner can reload a buffering video before a media error and resume at the saved position',async()=>{
- const h=await harness();
+for(const examId of ['6','-8']) test(`learner can reload a buffering video with the confirmed identity and resume (entry ${examId})`,async()=>{
+ const h=await harness({examId});
  h.media.dispatchEvent(new Event('waiting'));
  await h.click('重新加载视频');
  await h.render();
@@ -142,3 +150,62 @@ test('learner can reload a buffering video before a media error and resume at th
  assert.equal(h.updates.at(-1).completed,false);
  h.dispose();
 });
+
+test('stalled while paused clears the stale badge without triggering reload',async()=>{
+ const stalls=[];
+ const h=await harness({reportStall:async(src)=>stalls.push(src)});
+ let canplayCount=0;
+ h.media.readyState=2;
+ h.media.addEventListener('canplay',()=>{canplayCount++;});
+ h.media.dispatchEvent(new Event('stalled'));
+ await h.settle();
+ assert.equal(canplayCount,1);
+ assert.equal(stalls.length,0);
+ h.dispose();
+});
+
+test('persistent stall while playing reports once and auto-reloads from saved position',async(t)=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const stalls=[];
+ const h=await harness({reportStall:async(src,media)=>stalls.push([src,media.currentTime])});
+ await h.media.play();await h.settle();
+ h.media.dispatchEvent(new Event('stalled'));
+ t.mock.timers.tick(10_000);
+ await h.settle();await h.render();await h.render();
+ assert.equal(stalls.length,1);
+ assert.equal(h.media.currentTime,20);
+ assert.match(h.toasts.at(-1),/正在自动重新加载/);
+ h.dispose();
+});
+
+test('buffered frames after stalled advance learning progress without another playing event',async()=>{
+ const h=await harness();
+ try {
+  await h.media.play();await h.settle();
+  h.time(2000);h.media.currentTime=12;h.media.dispatchEvent(new Event('timeupdate'));await h.settle();
+  h.media.dispatchEvent(new Event('stalled'));
+  h.time(6000);h.media.currentTime=16;h.media.dispatchEvent(new Event('timeupdate'));await h.settle();
+  assert.equal(h.writes.at(-1).position,16);
+ } finally {h.dispose();}
+});
+
+for(const automatic of [false,true]) {
+ test(`review restores position after ${automatic?'automatic':'manual'} reload without writing learning progress`,async(t)=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const h=await harness({reviewTrainingId:'8'});
+  try {
+   h.media.readyState=2;h.media.currentTime=74.5;
+   if(automatic){
+    await h.media.play();h.media.dispatchEvent(new Event('waiting'));t.mock.timers.tick(10_000);
+    await h.settle();await h.render();await h.render();await h.render();
+   }else await h.click('重新加载视频');
+   assert.equal(h.media.readyState,0);
+   h.media.readyState=1;h.media.dispatchEvent(new Event('loadedmetadata'));
+   assert.equal(h.media.currentTime,74.5);
+   await h.click('2. two');
+   h.media.readyState=1;h.media.dispatchEvent(new Event('loadedmetadata'));
+   assert.equal(h.media.currentTime,0);
+   assert.deepEqual(h.writes,[]);assert.deepEqual(h.updates,[]);
+  }finally{h.dispose();}
+ });
+}

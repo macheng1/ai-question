@@ -68,8 +68,50 @@ class VideoPlaybackControllerTest {
         MockMvcBuilders.standaloneSetup(controller).build()
             .perform(get("/video-playback/7").param("ticket", "ticket").header("Range", "bytes=1-3"))
             .andExpect(status().isPartialContent())
+            .andExpect(header().string("Accept-Ranges", "bytes"))
             .andExpect(header().string("Content-Range", "bytes 1-3/5"))
             .andExpect(content().bytes(new byte[]{1, 2, 3}));
+    }
+
+    @Test void openEndedRangeIsCappedToChunkSizeAndInvalidRangeReturns416() throws Exception {
+        var row = Map.<String, Object>of("storage_path", "large.mp4");
+        when(tickets.verify(8, "ticket")).thenReturn(new VideoPlaybackTickets.Grant(4, VideoPlaybackTickets.Source.COURSE_LEARNING));
+        when(trainings.video(4, 8)).thenReturn(row);
+        int total = (int) VideoPlaybackController.MAX_RANGE_CHUNK_BYTES + 1024;
+        byte[] payload = new byte[total];
+        payload[0] = 7;
+        payload[(int) VideoPlaybackController.MAX_RANGE_CHUNK_BYTES - 1] = 9;
+        var resource = new ByteArrayResource(payload);
+        when(storage.content(row)).thenReturn(ResponseEntity.ok().contentType(MediaType.parseMediaType("video/mp4")).body(resource));
+        var mvc = MockMvcBuilders.standaloneSetup(controller).build();
+        long expectedEnd = VideoPlaybackController.MAX_RANGE_CHUNK_BYTES - 1;
+        mvc.perform(get("/video-playback/8").param("ticket", "ticket").header("Range", "bytes=0-"))
+            .andExpect(status().isPartialContent())
+            .andExpect(header().string("Accept-Ranges", "bytes"))
+            .andExpect(header().string("Content-Range", "bytes 0-" + expectedEnd + "/" + total))
+            .andExpect(header().longValue("Content-Length", VideoPlaybackController.MAX_RANGE_CHUNK_BYTES));
+        mvc.perform(get("/video-playback/8").param("ticket", "ticket").header("Range", "bytes=" + total + "-"))
+            .andExpect(status().isRequestedRangeNotSatisfiable())
+            .andExpect(header().string("Content-Range", "bytes */" + total));
+    }
+
+    @Test void persistentStallReportLogsStalledReason() {
+        var report = new VideoPlaybackController.PlayerError("opaque-stall", 0, "PLAYBACK_STALLED",
+                453.13, 2, 2, true, 1796616000000L);
+        var logs = new BackendLogService(100, 30);
+        logs.attach();
+        BackendLogContext.begin("/video-playback/7/errors");
+        try {
+            when(tickets.verify(7, "opaque-stall")).thenReturn(new VideoPlaybackTickets.Grant(4, VideoPlaybackTickets.Source.COURSE_LEARNING));
+            when(trainings.video(4, 7)).thenReturn(Map.of("log_owner_id", 9));
+            assertEquals(204, controller.playerError(7, report).getStatusCode().value());
+            var rows = logs.read(9, 0, "WARN", "player_error", null, 10).entries();
+            assertEquals(1, rows.size());
+            assertTrue(rows.get(0).message().contains("reason=stalled code=0 detail=PLAYBACK_STALLED position=453.13"));
+        } finally {
+            BackendLogContext.clear();
+            logs.detach();
+        }
     }
 
     @Test void previewAndReviewCheckExistingResourcePermissions() {
