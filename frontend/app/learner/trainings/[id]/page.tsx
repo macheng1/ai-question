@@ -25,6 +25,7 @@ import {
   formatTime,
   learningLabels,
   examLabels,
+  hasPassingAttempt,
   learnerExamStatus,
   isPendingReview,
   learningAction,
@@ -152,7 +153,7 @@ export default function TrainingDetail({
                   >
                     {learningAction(row)}
                   </Button>
-                  {!isPendingReview(row) && row.canRetake && (
+                  {!isPendingReview(row) && row.canRetake && !row.passed && !hasPassingAttempt(data.attempts, row.assessmentId) && (
                     <Button onClick={() => router.push(`/training/${row.id}?exam=1`)}>
                       再次考试
                     </Button>

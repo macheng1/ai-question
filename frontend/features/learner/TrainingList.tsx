@@ -16,8 +16,9 @@ import {
   Progress,
   Space,
 } from "@douyinfe/semi-ui";
-import { getLearnerTrainings, type LearnerTraining } from "./api";
+import { getLearnerTrainings, type ExamRecord, type LearnerTraining } from "./api";
 import {
+  hasPassingAttempt,
   learningLabels,
   examLabels,
   learnerExamStatus,
@@ -30,9 +31,11 @@ import {
 export function TrainingList({
   surveys = false,
   exams = false,
+  examRecords,
 }: {
   surveys?: boolean;
   exams?: boolean;
+  examRecords?: ExamRecord[];
 }) {
   const router = useRouter();
   const [surveyId, setSurveyId] = useState<string>();
@@ -196,7 +199,7 @@ export function TrainingList({
               { title: "操作", width: 230, render: (_, row) => <Space wrap>
                 <Button theme="borderless" onClick={() => router.push(learningHref(row))}>{learningAction(row)}</Button>
                 <Button theme="borderless" onClick={() => router.push(`/learner/trainings/${row.id}`)}>查看详情</Button>
-                {!isPendingReview(row) && row.canRetake && <Button theme="borderless" onClick={() => router.push(`/training/${row.id}?exam=1`)}>再次考试</Button>}
+                {!isPendingReview(row) && row.canRetake && !row.passed && examRecords && !hasPassingAttempt(examRecords, row.assessmentId) && <Button theme="borderless" onClick={() => router.push(`/training/${row.id}?exam=1`)}>再次考试</Button>}
               </Space> },
             ]}
           />

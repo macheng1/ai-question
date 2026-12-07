@@ -1,6 +1,6 @@
 import { ExamAttemptPage } from "@/features/exam/components/ExamAttemptPage";
-export default async function Page({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ attemptId?: string }> }) {
+export default async function Page({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ attemptId?: string; from?: string }> }) {
   const { id } = await params;
-  const { attemptId } = await searchParams;
-  return <ExamAttemptPage id={id} attemptId={attemptId} mode="details" />;
+  const { attemptId, from } = await searchParams;
+  return <ExamAttemptPage id={id} attemptId={attemptId} fromHistory={from === "history"} mode="details" />;
 }

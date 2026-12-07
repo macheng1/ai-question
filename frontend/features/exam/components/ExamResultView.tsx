@@ -6,6 +6,8 @@ import { useEffect, useState } from "react";
 import { Button, Banner } from "@douyinfe/semi-ui";
 import { IconTickCircle, IconAlertCircle, IconArrowLeft, IconArrowRight } from "@douyinfe/semi-icons";
 import { questionLabels, type ExamPaper, type ExamQuestion } from "../types";
+import { getExamRecords } from "@/features/learner/api";
+import { hasPassingAttempt } from "@/features/learner/status";
 import { TrainingExamLinks } from "@/features/trainings/components/TrainingExamLinks";
 
 export type QuestionGrade = { questionId: number; isCorrect: boolean; score: number };
@@ -23,10 +25,32 @@ export function ExamResultView(props: ExamResultViewProps) {
   const answerLabel = (question: ExamQuestion, values: string[]) => values.map(value =>
     question.kind === "judge" ? (optionsFor(question).find(option => option.key === value)?.text || value) : value,
   ).join("、");
-  const [trainingId, setTrainingId] = useState("");
-  useEffect(() => { const id = new URLSearchParams(window.location.search).get("trainingId"); if (id && /^\d+$/.test(id)) setTrainingId(id); }, []);
-  const withContext = (path: string) => trainingId ? `${path}${path.includes("?") ? "&" : "?"}trainingId=${trainingId}` : path;
-  const canRetake = remainingAttempts > 0 && paper.taskStatus !== "ENDED" && paper.taskStatus !== "DISABLED" && (!paper.endAt || Date.now() < Date.parse(paper.endAt));
+  const [trainingId, setTrainingId] = useState<string>();
+  const [fromHistory, setFromHistory] = useState(false);
+  useEffect(() => {
+    const query = new URLSearchParams(window.location.search);
+    const id = query.get("trainingId");
+    setTrainingId(id && /^\d+$/.test(id) ? id : "");
+    setFromHistory(query.get("from") === "history");
+  }, []);
+  const withContext = (path: string) => {
+    const context = fromHistory ? "from=history" : trainingId ? `trainingId=${trainingId}` : "";
+    return context ? `${path}${path.includes("?") ? "&" : "?"}${context}` : path;
+  };
+  const [history, setHistory] = useState<{ task: string; attemptId?: string; passed: boolean }>();
+  const checkHistory = !fromHistory && Boolean(trainingId) && !practice && !details && !passed && remainingAttempts > 0;
+  useEffect(() => {
+    if (!checkHistory) return;
+    let active = true;
+    getExamRecords().then(records => {
+      if (active) setHistory({ task: paper.id, attemptId, passed: hasPassingAttempt(records, Number(paper.id)) });
+    }).catch(() => {
+      if (active) setHistory(undefined);
+    });
+    return () => { active = false; };
+  }, [checkHistory, paper.id, attemptId]);
+  const showRetake = practice || trainingId === "" || (!passed && history?.task === paper.id && history.attemptId === attemptId && !history.passed);
+  const canRetake = !fromHistory && showRetake && remainingAttempts > 0 && paper.taskStatus !== "ENDED" && paper.taskStatus !== "DISABLED" && (!paper.endAt || Date.now() < Date.parse(paper.endAt));
   const [wrongOnly, setWrongOnly] = useState(false);
   const [practiceDetails, setPracticeDetails] = useState(false);
   const reviewing = details || practiceDetails;
@@ -55,8 +79,8 @@ export function ExamResultView(props: ExamResultViewProps) {
       {stats}
       {!reviewing && <>
         <dl className="h5-result-meta"><div><dt>考生</dt><dd>{candidateName || "—"}{candidatePhone ? ` · ${candidatePhone}` : ""}</dd></div><div><dt>提交时间</dt><dd>{dateLabel(submittedAt)}</dd></div><div><dt>试卷</dt><dd>{paper.questions.length} 题 · 限时 {paper.duration} 分钟</dd></div><div><dt>答题次数</dt><dd>第 {attemptNo || 1} 次</dd></div></dl>
-        {!practice && <TrainingExamLinks examId={paper.id} />}
-        <div className="h5-result-links print-hidden">{canRetake && <a href={trainingId ? `/training/${trainingId}?exam=1` : `/kaoshi/${paper.id}?direct=1`}>重新考试（还可 {remainingAttempts} 次）</a>}{trainingId && <a href={`/training/${trainingId}?review=1`}>回看培训材料</a>}<a href="/learner">返回个人中心</a></div>
+        {!practice && trainingId !== undefined && !fromHistory && <TrainingExamLinks examId={paper.id} />}
+        <div className="h5-result-links print-hidden">{canRetake && <a href={trainingId ? `/training/${trainingId}?exam=1` : `/kaoshi/${paper.id}?direct=1`}>重新考试（还可 {remainingAttempts} 次）</a>}{!fromHistory && trainingId && <a href={`/training/${trainingId}?review=1`}>回看培训材料</a>}<a href="/learner">返回个人中心</a></div>
       </>}
       {reviewing && (showAnswers ? <>
         <div className="h5-detail-tabs print-hidden"><Button theme="borderless" className={!wrongOnly ? "active" : ""} onClick={() => setWrongOnly(false)}>全部题目（{paper.questions.length}）</Button><Button theme="borderless" className={wrongOnly ? "active" : ""} onClick={() => setWrongOnly(true)}>只看错题（{wrongCount}）</Button></div>

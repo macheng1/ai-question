@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { learningAction, learningHref } from '../features/learner/status.ts';
+import { learningAction, learningHref, latestPassingAttempt, examEntryResult } from '../features/learner/status.ts';
 
 test('ended training always opens read-only materials even if learning is incomplete', () => {
   for (const learningStatus of ['NOT_STARTED', 'IN_PROGRESS', 'COMPLETED']) {
@@ -19,4 +19,31 @@ test('pending review blocks exam entry by either status or pending flag', () => 
     assert.equal(learningAction(row), '回看培训');
     assert.equal(learningHref(row), '/training/69?review=1');
   }
+});
+
+test('training exam entry selects the latest submitted pass for this exam regardless of attempt number', () => {
+  const pass = { taskId: 28, status: 'SUBMITTED', passed: true };
+  for (const attemptNo of [1, 2, 5]) {
+    const record = { ...pass, id: 80, attemptNo };
+    const others = [
+      { ...pass, id: 84, taskId: 29 },
+      { ...pass, id: 83, passed: null },
+      { ...pass, id: 82, status: 'PENDING_REVIEW' },
+      { ...pass, id: 81, passed: false },
+    ];
+    assert.equal(latestPassingAttempt(others, 28), undefined);
+    assert.equal(latestPassingAttempt([...others, record, { ...pass, id: 70 }], 28), record);
+  }
+});
+
+test('QR entry shows a failed result, explicit exam entry permits retry, and an active retry can resume', () => {
+  const failed = { id: 31, taskId: 28, status: 'SUBMITTED', passed: false };
+  const passed = { ...failed, id: 30, passed: true };
+  const active = { ...failed, id: 32, status: 'IN_PROGRESS', passed: null };
+  assert.equal(examEntryResult([failed], 28, false), failed);
+  assert.equal(examEntryResult([failed], 28, true), undefined);
+  assert.equal(examEntryResult([active, failed], 28, false), undefined);
+  assert.equal(examEntryResult([failed, passed], 28, false), passed);
+  assert.equal(examEntryResult([failed, passed], 28, true), passed);
+  assert.equal(examEntryResult([failed], 29, false), undefined);
 });

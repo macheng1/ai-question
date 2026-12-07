@@ -3,7 +3,7 @@ import { formatDuration } from "@/lib/duration";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Banner, Card, Table, Tag, Typography, Tabs, TabPane } from "@douyinfe/semi-ui";
-import { getExamRecords, getLearnerTrainings, type ExamRecord } from "@/features/learner/api";
+import { getExamRecords, type ExamRecord } from "@/features/learner/api";
 import { TrainingList } from "@/features/learner/TrainingList";
 import { isPendingReview } from "@/features/learner/status";
 const dateTime = (value?: string) => value && Number.isFinite(Date.parse(value))
@@ -12,10 +12,6 @@ export default function Exams() {
   const [rows, setRows] = useState<ExamRecord[]>([]),
     [error, setError] = useState(""),
     [loading, setLoading] = useState(true);
-  const [trainingIds, setTrainingIds] = useState<Record<number, number>>({});
-  useEffect(() => {
-    getLearnerTrainings().then(items => setTrainingIds(Object.fromEntries(items.filter(item => item.assessmentId).map(item => [item.assessmentId!, item.id])))).catch(() => {});
-  }, []);
   useEffect(() => {
     getExamRecords()
       .then(setRows)
@@ -26,7 +22,7 @@ export default function Exams() {
     <Tabs type="line" defaultActiveKey="tasks">
       <TabPane tab="考试任务" itemKey="tasks">
         <div className="pt-5">
-          <TrainingList exams />
+          <TrainingList exams examRecords={loading || error ? undefined : rows} />
         </div>
       </TabPane>
       <TabPane tab="答题历史" itemKey="history">
@@ -76,7 +72,10 @@ export default function Exams() {
                     ? "—"
                     : formatDuration(row.durationSeconds),
               },
-              { title: "操作", width: 110, render: (_, row) => (row.status === "SUBMITTED" || isPendingReview(row)) ? <Link href={`/kaoshi/${row.taskId}/result?attemptId=${row.id}${trainingIds[row.taskId] ? `&trainingId=${trainingIds[row.taskId]}` : ""}`}>查看结果</Link> : "—" },
+              { title: "操作", width: 110, render: (_, row) => {
+                if (row.status !== "SUBMITTED" && !isPendingReview(row)) return "—";
+                return <Link href={`/kaoshi/${row.taskId}/result?attemptId=${row.id}&from=history`}>查看结果</Link>;
+              } },
             ]}
           />
           </Card>

@@ -1,4 +1,4 @@
-import type { LearnerTraining } from "./api";
+import type { ExamRecord, LearnerTraining } from "./api";
 
 export const learningLabels = {
   NOT_STARTED: "未开始",
@@ -20,6 +20,22 @@ export const formatTime = (value?: string) =>
   value ? new Date(value).toLocaleString("zh-CN", { hour12: false }) : "—";
 export function isPendingReview(row: { pendingReview?: boolean; examStatus?: string; status?: string }) {
   return Boolean(row.pendingReview || row.status === "PENDING_REVIEW" || row.examStatus === "PENDING_REVIEW");
+}
+
+export function hasPassingAttempt(records: ExamRecord[], taskId?: number) {
+  return Boolean(latestPassingAttempt(records, taskId));
+}
+
+// 学员答题历史按答卷 ID 倒序返回。
+export function latestPassingAttempt(records: ExamRecord[], taskId?: number) {
+  return records.find(record => record.taskId === taskId && record.status === "SUBMITTED" && Boolean(record.passed));
+}
+
+export function examEntryResult(records: ExamRecord[], taskId: number, direct: boolean) {
+  const passed = latestPassingAttempt(records, taskId);
+  if (passed || direct) return passed;
+  const latest = records.find(record => record.taskId === taskId);
+  return latest?.status === "SUBMITTED" ? latest : undefined;
 }
 
 export function learnerExamStatus(row: LearnerTraining) {

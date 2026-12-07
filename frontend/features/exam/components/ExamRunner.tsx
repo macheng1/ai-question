@@ -4,6 +4,8 @@ import { Layout } from "@douyinfe/semi-ui";
 
 import { IconClock, IconList, IconTick, IconArrowRight } from "@douyinfe/semi-icons";
 import { ExamResultView, type QuestionGrade } from "./ExamResultView";
+import { examEntryResult } from "@/features/learner/status";
+import { getExamRecords } from "@/features/learner/api";
 import { useCallback, useEffect, useRef, useState } from "react";
 import "@douyinfe/semi-ui/react19-adapter";
 import { Button, Input, TextArea, Toast, Modal, Radio, RadioGroup, Checkbox, CheckboxGroup, Progress } from "@douyinfe/semi-ui";
@@ -19,6 +21,11 @@ import {
   startPublicExam,
   submitPublicAttempt,
 } from "../api";
+
+async function entryResultUrl(examId: string, direct = false) {
+  const attempt = examEntryResult(await getExamRecords(), Number(examId), direct);
+  return attempt ? withTraining(`/kaoshi/${examId}/result?attemptId=${attempt.id}`) : null;
+}
 
 const withTraining = (path: string) => {
   if (typeof window === "undefined") return path;
@@ -229,7 +236,9 @@ export function ExamRunner({
     }
     setRestored(true);
   }, [allowRestore, draftKey, initialAttemptId, initialPaper]);
+  const entryTouched = useRef(false);
   useEffect(() => {
+    let active = true;
     if (practice || initialStage !== "info" || learningPage) return;
     try {
       const persisted = JSON.parse(
@@ -240,29 +249,32 @@ export function ExamRunner({
       setName((current) => current || user.name);
       setPhone((current) => current || user.phone);
       if (new URLSearchParams(window.location.search).get("direct") === "1") return;
-      getPublicExamProgress(paper.id, {
-        name: user.name,
-        phone: user.phone,
-      })
-        .then((progress) => {
-          if (!progress.inProgress) return;
-          const query = new URLSearchParams({
-            name: user.name,
-            phone: user.phone,
-          });
-          if (progress.attemptId) {
-            query.set("attemptId", String(progress.attemptId));
-          }
-          window.location.replace(
-            withTraining(`/kaoshi/${paper.id}/answer?${query.toString()}`),
-          );
-        })
-        .catch(() => {
-          /* 进行中检查失败时仍保留正常的考试入口 */
+      const restoreEntry = async () => {
+        if (new URLSearchParams(window.location.search).has("trainingId")) {
+          const url = await entryResultUrl(paper.id);
+          if (!active || entryTouched.current) return;
+          if (url) { window.location.replace(url); return; }
+        }
+        const progress = await getPublicExamProgress(paper.id, { name: user.name, phone: user.phone });
+        if (!active || entryTouched.current || !progress.inProgress) return;
+        const query = new URLSearchParams({
+          name: user.name,
+          phone: user.phone,
         });
+        if (progress.attemptId) {
+          query.set("attemptId", String(progress.attemptId));
+        }
+        window.location.replace(
+          withTraining(`/kaoshi/${paper.id}/answer?${query.toString()}`),
+        );
+      };
+      void restoreEntry().catch(() => {
+        /* 自动恢复失败时，学员仍可手动确认身份。 */
+      });
     } catch {
       /* ignore an invalid persisted session */
     }
+    return () => { active = false; };
   }, [initialStage, paper.id, practice, learningPage]);
   useEffect(() => {
     if (
@@ -440,6 +452,7 @@ export function ExamRunner({
   }, [stage, restored, timedOut, submitted, attemptId, submitting, submitExpired]);
   const beginExam = useCallback(async () => {
     if (starting) return;
+    entryTouched.current = true;
     if (entryBlocked) { Toast.warning(entryMessage); return; }
     if (!practice && (!name.trim() || !/^1\d{10}$/.test(phone))) {
       Toast.error("请填写正确的姓名和11位手机号");
@@ -447,8 +460,16 @@ export function ExamRunner({
     }
     setStarting(true);
     try {
-      // 培训与考试使用统一开放时间，服务端会再次校验。
+      let eligibility: Awaited<ReturnType<typeof checkPublicExamEligibility>> | undefined;
+      // 按已确认的学员身份查历史成绩，先于学习会话与开考请求。
       if (!practice && new URLSearchParams(window.location.search).has("trainingId")) {
+        eligibility = await checkPublicExamEligibility(paper.id, { name, phone });
+        if (eligibility.attemptCount > 0) {
+          // 点击学习页的“继续考试”与主动进入考试具有相同的含义。
+          const direct = learningPage || new URLSearchParams(window.location.search).get("direct") === "1";
+          const url = await entryResultUrl(paper.id, direct);
+          if (url) { window.location.replace(url); return; }
+        }
         const requiredLearning = await loadExamLearning(paper.id, name, phone);
         if (requiredLearning.videos.some(video => !video.optional && !video.completed) || requiredLearning.materials?.some(material => !material.completed)) {
           if (learningPage) setLearning(requiredLearning);
@@ -464,10 +485,7 @@ export function ExamRunner({
       if (paper.taskStatus === "DISABLED" || paper.taskStatus === "ENDED" || (paper.endAt && now >= Date.parse(paper.endAt))) throw new Error("考试已结束，不能继续答题");
       if (paper.startAt && now < Date.parse(paper.startAt)) throw new Error("考试尚未开始");
       // 先检查重考资格；服务端 start 接口仍会再次校验，防止并发或绕过前端。
-      const eligibility = await checkPublicExamEligibility(paper.id, {
-        name,
-        phone,
-      });
+      eligibility ??= await checkPublicExamEligibility(paper.id, { name, phone });
       if (eligibility.pendingReview && eligibility.pendingAttemptId) {
         window.location.assign(withTraining(`/kaoshi/${paper.id}/result?attemptId=${eligibility.pendingAttemptId}`));
         return;
@@ -620,11 +638,11 @@ export function ExamRunner({
     if (entryBlocked) return <div className="h5-empty">{entryMessage}</div>;
     if (!learning) return <div className="flex flex-col gap-4 py-8 text-center"><p>{learningError || "正在恢复学习进度…"}</p>{learningError && <Button onClick={() => window.location.reload()}>重新加载</Button>}</div>;
     const returnFromLearning = () => window.location.assign(new URLSearchParams(window.location.search).get("fromLearner") === "1" ? `/learner/trainings/${new URLSearchParams(window.location.search).get("trainingId")}` : withTraining(reviewAttemptId ? `/kaoshi/${paper.id}/result?attemptId=${reviewAttemptId}` : `/kaoshi/${paper.id}`));
-    return <ExamTrainingMaterials key={JSON.stringify([learning.token, learning.videos.map(video => video.id)])} examId={paper.id} data={learning} starting={starting} onBack={returnFromLearning} onContinue={reviewAttemptId ? returnFromLearning : beginExam} continueLabel={reviewAttemptId ? "返回考试结果" : undefined} />;
+    return <ExamTrainingMaterials key={JSON.stringify([learning.token, learning.videos.map(video => video.id), learning.materials?.map(material => material.id)])} examId={paper.id} data={learning} starting={starting} onBack={returnFromLearning} onContinue={reviewAttemptId ? returnFromLearning : beginExam} continueLabel={reviewAttemptId ? "返回考试结果" : undefined} />;
   }
   if (stage === "info") return <Layout.Content className={compact ? "h5-form" : "h5-form h5-content"}>
     <Typography.Title heading={3} className="h5-section-title !text-base !mt-5 !mb-3">填写考生信息</Typography.Title><p className="h5-muted">{practice ? "无需登录，答完即可查看解析。" : "用于记录学习与成绩，请准确填写。"}</p>
-    {!practice && <><label>姓名 <span>*</span><Input aria-label="姓名" size="large" maxLength={100} value={name} onChange={setName} placeholder="请输入姓名" /></label><label>手机号 <span>*</span><Input aria-label="手机号" size="large" type="tel" maxLength={11} value={phone} onChange={value => setPhone(value.trim())} placeholder="请输入11位手机号" /></label></>}
+    {!practice && <><label>姓名 <span>*</span><Input aria-label="姓名" size="large" maxLength={100} value={name} onChange={value => { entryTouched.current = true; setName(value); }} placeholder="请输入姓名" /></label><label>手机号 <span>*</span><Input aria-label="手机号" size="large" type="tel" maxLength={11} value={phone} onChange={value => { entryTouched.current = true; setPhone(value.trim()); }} placeholder="请输入11位手机号" /></label></>}
     <div className="h5-hint"><IconClock /><span>{entryBlocked ? entryMessage : "如关联培训材料，请完成学习后再参加考试。已完成的学习可直接进入考试。"}</span></div>
     <div className="h5-bottom h5-form-actions"><Button block theme="solid" size="large" className="h5-primary" loading={starting} disabled={starting || entryBlocked} onClick={beginExam}>{entryEnded ? "培训已结束" : entryPending ? "培训未开始" : starting ? "正在检查考试记录…" : practice ? "开始自测" : "确认信息，继续"}<IconArrowRight /></Button></div>
   </Layout.Content>;
