@@ -20,7 +20,7 @@ async function harness(options={}) {
  const media=new Media(),doc=new EventTarget(),win=new EventTarget();doc.visibilityState='visible';
  const jsx=(type,props)=>{if(type==='VideoPlayer')props.ref.current=media;return {type,props};};
  const react={useState(value){const i=cursor++;slots[i]??={value};return [slots[i].value,v=>{slots[i].value=typeof v==='function'?v(slots[i].value):v;}];},useRef(value){const i=cursor++;slots[i]??={current:value};return slots[i];},useEffect(fn,deps){const i=cursor++;const prev=slots[i];if(!prev||deps.some((d,j)=>d!==prev.deps[j])){effects.push(()=>{prev?.cleanup?.();slots[i]={deps,cleanup:fn()};});}}};
- const mocks={react,'react/jsx-runtime':{jsx,jsxs:jsx},'next/navigation':{useRouter:()=>({push(){}})},'@/lib/duration':{formatDuration:String},'@/features/auth/learner-session':{confirmLearner:async()=>{}},'../progress-navigation':{registerProgressSaver:()=>()=>{},flushActiveProgress:async()=>{}},'../progress-queue':{createProgressQueue},'../video-progress':{...progress,retryVideoSave:(send,o)=>progress.retryVideoSave(send,{...o,wait:async()=>{}})},'../progress-transport':{nextProgressRequestId:()=>String(++request),saveLearningProgress:async(path,p)=>{writes.push(p);return options.send?options.send(p):{positionSeconds:p.position,completed:p.completed};}},'../video-playback':{videoPlaybackUrl:async()=>`video-${request}`},'@/lib/api/client':{apiClient:{post:async(path,body)=>{assert.deepEqual(body,{});return {token:'token',videos:[{id:1,title:'one',positionSeconds:20,completed:false}],trainings:[]};}}}};
+ const mocks={react,'../player-error':{reportPlayerError:options.report??(async()=>{})},'react/jsx-runtime':{jsx,jsxs:jsx},'next/navigation':{useRouter:()=>({push(){}})},'@/lib/duration':{formatDuration:String},'@/features/auth/learner-session':{confirmLearner:async()=>{}},'../progress-navigation':{registerProgressSaver:()=>()=>{},flushActiveProgress:async()=>{}},'../progress-queue':{createProgressQueue},'../video-progress':{...progress,retryVideoSave:(send,o)=>progress.retryVideoSave(send,{...o,wait:async()=>{}})},'../progress-transport':{nextProgressRequestId:()=>String(++request),saveLearningProgress:async(path,p)=>{writes.push(p);return options.send?options.send(p):{positionSeconds:p.position,completed:p.completed};}},'../video-playback':{videoPlaybackUrl:async()=>`video-${request}`},'@/lib/api/client':{apiClient:{post:async(path,body)=>{assert.deepEqual(body,{});return {token:'token',videos:[{id:1,title:'one',positionSeconds:20,completed:false}],trainings:[]};}}}};
  const semi=new Proxy({Layout:{Content:'Content'},Typography:{Title:'Title'},Toast:{error:m=>toasts.push(m),warning:m=>toasts.push(m),info:m=>toasts.push(m)}},{get:(o,k)=>o[k]??k});
  const module={exports:{}};
  new Function('require','module','exports','performance','document','window',code)(id=>id==='@douyinfe/semi-ui'?semi:id==='@douyinfe/semi-icons'?new Proxy({},{get:(_,k)=>k}):mocks[id]??(()=>{throw Error(id);})(),module,module.exports,{now:()=>now},doc,win);
@@ -116,5 +116,29 @@ test('review: a manual retry after autoplay rejection should actually resume',as
  assert.match(h.toasts.at(-1),/点击继续播放/);
  gesture=true;await h.media.play();gesture=false;await h.settle();
  assert.equal(h.media.paused,false,'The second genuine user click must not be paused for another async play');
+ h.dispose();
+});
+
+test('repeated media errors report once and do not change progress',async()=>{
+ const reports=[];
+ const h=await harness({report:async(src,media)=>reports.push([src,media.error.code])});
+ const count=h.writes.length;
+ h.media.error={code:2};
+ h.media.dispatchEvent(new Event('error'));
+ h.media.dispatchEvent(new Event('error'));
+ await h.settle();
+ assert.equal(reports.length,1);
+ assert.equal(reports[0][1],2);
+ assert.equal(h.writes.length,count);
+ h.dispose();
+});
+
+test('learner can reload a buffering video before a media error and resume at the saved position',async()=>{
+ const h=await harness();
+ h.media.dispatchEvent(new Event('waiting'));
+ await h.click('重新加载视频');
+ await h.render();
+ assert.equal(h.media.currentTime,20);
+ assert.equal(h.updates.at(-1).completed,false);
  h.dispose();
 });

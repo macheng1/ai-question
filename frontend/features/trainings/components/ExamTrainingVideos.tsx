@@ -12,6 +12,7 @@ import { flushActiveProgress, registerProgressSaver } from "../progress-navigati
 import { createVideoProgressTracker, retryVideoSave } from "../video-progress";
 import { createProgressQueue } from "../progress-queue";
 import { saveLearningProgress, nextProgressRequestId } from "../progress-transport";
+import { reportPlayerError } from "../player-error";
 import { videoPlaybackUrl } from "../video-playback";
 import { apiClient } from "@/lib/api/client";
 
@@ -96,8 +97,14 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
   useEffect(() => {
     const element = player.current;
     if (!element || !src || !video) return;
+    let reported = false;
+    const mediaFailure = () => {
+      if (!element.error || reported) return;
+      reported = true;
+      void reportPlayerError(src, element).catch(() => {});
+    };
     if (reviewTrainingId) {
-      const failed = () => setError("视频无法播放，请重新加载。");
+      const failed = () => { setError("视频无法播放，请重新加载。"); mediaFailure(); };
       element.addEventListener("error", failed);
       if (element.error) failed();
       return () => element.removeEventListener("error", failed);
@@ -233,11 +240,12 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
         setNotice("页面进入后台，视频已暂停。返回后点击继续播放。"); flushOnLeave();
       }
     };
-    const failed = () => setError("视频加载失败。可重新加载视频，从已保存的位置继续。");
+    const failed = () => { setError("视频加载失败。可重新加载视频，从已保存的位置继续。"); mediaFailure(); };
     const listeners = { loadedmetadata: metadata, seeking: seek, timeupdate: tick, play, playing, waiting, pause, ended, ratechange: rate, error: failed };
     window.addEventListener("pagehide", flushOnLeave);
     document.addEventListener("visibilitychange", hide);
     for (const [event, listener] of Object.entries(listeners)) element.addEventListener(event, listener);
+    if (element.error) failed();
     if (element.readyState >= 1) metadata();
     return () => {
       unregister(); flushOnLeave(); alive = false;
@@ -253,12 +261,19 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
   return <Layout.Content>
     <div className="h5-content">
       {src ? <VideoPlayer key={src} ref={player} src={src} width="100%" height="auto" style={{ aspectRatio: "16 / 9", borderRadius: 15, overflow: "hidden" }} autoPlay={false} clickToPlay defaultPlaybackRate={1} muted={false} playbackRateList={[{ label: "1.0x", value: 1 }]} theme="dark" volume={80} controlsList={["play", "time", "volume", "fullscreen"]} /> : !error && <div className="flex flex-col items-center justify-center gap-3 rounded-xl bg-slate-100" style={{ aspectRatio: "16 / 9" }}><Spin size="large" /><p className="text-sm text-slate-500">正在加载视频…</p></div>}
+      {video && <div className="mt-2 flex justify-end">
+        <Button size="small" loading={recovering} disabled={saving || starting || leaving || recovering}
+          onClick={() => {
+            if (reviewTrainingId || !src) setRetry(n => n + 1);
+            else return recover.current?.();
+          }}>重新加载视频</Button>
+      </div>}
       {!reviewTrainingId && video && <div className="h5-video-resume"><IconClock /> {video.completed ? "本节视频已完成，可再次观看" : video.positionSeconds > 0 ? `已保存到 ${formatDuration(video.positionSeconds)}，下次可继续观看` : (Number(examId)<0?"观看进度自动保存，退出后可继续学习":"观看进度自动保存，完成学习后进入考试")}</div>}
       <Typography.Title heading={1} className="h5-video-title !text-xl !leading-7 !mb-2">{video?.title || "培训视频学习"}</Typography.Title><p className="h5-muted">{reviewTrainingId ? "回看不计入学习时长，也不改变学习记录。" : Number(examId)<0?"请完整观看必学视频，进度自动保存。":"请完整观看必学视频。学习期间不占用考试答题时间。"}</p>
       {!reviewTrainingId && <><div className="h5-lesson-progress"><Typography.Title heading={2} className="!text-sm">课程完成进度</Typography.Title><span>{completedCount} / {requiredVideos.length} 节必学</span></div>
       <Progress percent={allCompleted ? 100 : Math.round(completedCount / requiredVideos.length * 100)} stroke="#53ab8b" showInfo={false} /></>}
       <div className="h5-lesson-list">{videos.map((v, i) => <Button key={v.id} block className={`h5-lesson ${v.id === selectedId ? "selected" : ""}`} theme="borderless" icon={v.completed ? <IconTick /> : <IconPlay />} disabled={saving || starting || leaving || recovering} onClick={async () => { try { player.current?.pause(); await retrySave.current?.(); setSelectedId(v.id); } catch(e) { Toast.error(e instanceof Error?e.message:"进度保存失败，请重试"); } }}>{i + 1}. {v.title}{!reviewTrainingId && <> · {v.optional ? "选学" : v.completed ? "已完成" : "待完成"}</>}</Button>)}</div>
-      {(notice || saveError || error) && <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label="视频恢复操作">
+      {(notice || saveError) && <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label="视频恢复操作">
         {notice && <Button disabled={recovering || !!saveError} onClick={() => void player.current?.play().catch(() => setNotice("请点击播放器中的播放按钮继续。"))}>继续播放</Button>}
         {saveError && <>
           <Button disabled={saving || leaving || recovering} onClick={() => void retrySave.current?.().catch(() => {})}>重试保存进度</Button>
@@ -267,7 +282,6 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
             void recover.current?.();
           }}>重新同步进度</Button>
         </>}
-        {error && <Button disabled={saving || leaving || recovering} onClick={() => { if (reviewTrainingId || !src) setRetry(n => n + 1); else void recover.current?.(); }}>重新加载视频</Button>}
       </div>}
 
     </div>

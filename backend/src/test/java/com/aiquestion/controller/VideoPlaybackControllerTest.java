@@ -1,6 +1,8 @@
 package com.aiquestion.controller;
 
+import com.aiquestion.common.BackendLogContext;
 import com.aiquestion.common.BusinessException;
+import com.aiquestion.common.VideoLog;
 import com.aiquestion.security.*;
 import com.aiquestion.service.*;
 import java.util.Map;
@@ -32,6 +34,29 @@ class VideoPlaybackControllerTest {
         when(learning.video(5, 7, "session")).thenReturn(Map.of("employee_id", 42, "training_id", 4));
         when(tickets.issue(4, 7, VideoPlaybackTickets.Source.EXAM_LEARNING)).thenReturn("ticket");
         assertEquals("ticket", controller.learning("exams", 5, 7, session, employee).data());
+    }
+
+    @Test void mediaErrorsAreSearchableByTenantAndPlaybackReference() {
+        var report = new VideoPlaybackController.PlayerError("opaque-value", 2, "ERR_CONNECTION_RESET",
+                244.72, 2, 2, true, 1796616000000L);
+        var logs = new BackendLogService(100, 30);
+        logs.attach();
+        BackendLogContext.begin("/video-playback/7/errors");
+        try {
+            when(tickets.verify(7, "opaque-value")).thenReturn(new VideoPlaybackTickets.Grant(4, VideoPlaybackTickets.Source.COURSE_LEARNING));
+            when(trainings.video(4, 7)).thenReturn(Map.of("log_owner_id", 9));
+            assertEquals(204, controller.playerError(7, report).getStatusCode().value());
+            var rows = logs.read(9, 0, "WARN", "player_error", null, 10).entries();
+            assertEquals(1, rows.size());
+            String message = rows.get(0).message();
+            assertTrue(message.contains("playbackRef=" + VideoLog.id("opaque-value")));
+            assertTrue(message.contains("reason=network code=2 detail=ERR_CONNECTION_RESET position=244.72"));
+            assertFalse(message.contains("opaque-value"));
+            assertTrue(logs.read(10, 0, null, "player_error", null, 10).entries().isEmpty());
+        } finally {
+            BackendLogContext.clear();
+            logs.detach();
+        }
     }
 
     @Test void browserCanReadOnlyTheRequestedRangeWithATicket() throws Exception {

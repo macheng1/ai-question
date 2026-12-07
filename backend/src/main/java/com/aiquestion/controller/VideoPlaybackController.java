@@ -1,6 +1,10 @@
 package com.aiquestion.controller;
 
 import com.aiquestion.common.ApiResponse;
+import com.aiquestion.common.BackendLogContext;
+import com.aiquestion.common.VideoLog;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import com.aiquestion.common.BusinessException;
 import com.aiquestion.common.ErrorCode;
 import com.aiquestion.security.LearnerAccess;
@@ -14,6 +18,7 @@ import org.springframework.web.bind.annotation.*;
 
 @RestController
 public class VideoPlaybackController {
+    private static final Logger log = LoggerFactory.getLogger(VideoPlaybackController.class);
     private final AccountService accounts;
     private final TrainingReviewService review;
     private final TrainingService trainings;
@@ -57,6 +62,35 @@ public class VideoPlaybackController {
             throw new BusinessException(ErrorCode.FORBIDDEN);
         return ApiResponse.ok(tickets.issue(((Number) row.get("training_id")).longValue(), video,
             kind.equals("courses") ? Source.COURSE_LEARNING : Source.EXAM_LEARNING));
+    }
+
+    public record PlayerError(String ticket, int code, String detail, double position, int readyState,
+                              int networkState, boolean online, long occurredAt) {}
+
+    @PostMapping("/video-playback/{video}/errors")
+    public ResponseEntity<Void> playerError(@PathVariable long video, @RequestBody PlayerError error) {
+        if (error.ticket() == null || error.ticket().length() > 4096 || error.code() < 0 || error.code() > 4
+                || !Double.isFinite(error.position()) || error.position() < 0
+                || error.readyState() < 0 || error.readyState() > 4 || error.networkState() < 0 || error.networkState() > 3
+                || error.occurredAt() <= 0 || (error.detail() != null && !error.detail().matches("[A-Z_]{1,48}"))) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST);
+        }
+        var grant = tickets.verify(video, error.ticket());
+        var row = trainings.video(grant.training(), video);
+        if (row.get("log_owner_id") instanceof Number owner) {
+            BackendLogContext.bind(owner.longValue());
+            String reason = switch (error.code()) {
+                case 1 -> "aborted";
+                case 2 -> "network";
+                case 3 -> "decode";
+                case 4 -> "source_not_supported";
+                default -> "unknown";
+            };
+            log.warn("video event=player_error training={} video={} source={} playbackRef={} reason={} code={} detail={} position={} readyState={} networkState={} online={} clientTimeMs={}",
+                    grant.training(), video, grant.source(), VideoLog.id(error.ticket()), reason, error.code(),
+                    error.detail(), error.position(), error.readyState(), error.networkState(), error.online(), error.occurredAt());
+        }
+        return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/video-playback/{video}")
