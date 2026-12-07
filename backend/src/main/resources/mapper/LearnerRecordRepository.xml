@@ -7,13 +7,13 @@
   (t.end_at IS NOT NULL AND t.end_at&lt;=CURRENT_TIMESTAMP(3)) trainingEnded,
   EXISTS(SELECT 1 FROM training_survey_response r WHERE r.training_id=t.id AND r.employee_id=#{employeeId}) surveySubmitted,
   s.id sessionId,s.started_at startedAt,s.completed_at confirmedAt,
-  (SELECT COUNT(*) FROM training_video v WHERE v.training_id=t.id)
+  (SELECT COUNT(*) FROM training_video v WHERE v.training_id=t.id AND NOT EXISTS (SELECT 1 FROM training_video_exemption ex WHERE ex.video_id=v.id AND ex.employee_id=#{employeeId}))
     +(SELECT COUNT(*) FROM training_material m JOIN training_material_page mp ON mp.material_id=m.id WHERE m.training_id=t.id) totalUnits,
-  (SELECT COUNT(*) FROM candidate_video_progress p JOIN training_video v ON v.id=p.video_id WHERE p.session_id=s.id AND v.training_id=t.id AND p.completed=1)
+  (SELECT COUNT(*) FROM candidate_video_progress p JOIN training_video v ON v.id=p.video_id WHERE p.session_id=s.id AND v.training_id=t.id AND p.completed=1 AND NOT EXISTS (SELECT 1 FROM training_video_exemption ex WHERE ex.video_id=v.id AND ex.employee_id=#{employeeId}))
     +(SELECT COUNT(*) FROM candidate_material_progress p JOIN training_material m ON m.id=p.material_id WHERE p.session_id=s.id AND m.training_id=t.id AND p.completed=1) completedUnits,
   COALESCE((SELECT SUM(p.studied_seconds) FROM candidate_video_progress p JOIN training_video v ON v.id=p.video_id WHERE v.training_id=t.id AND p.session_id=s.id),0)
     +COALESCE((SELECT SUM(p.studied_seconds) FROM candidate_material_progress p JOIN training_material m ON m.id=p.material_id WHERE m.training_id=t.id AND p.session_id=s.id),0) studiedSeconds,
-  (SELECT MAX(UNIX_TIMESTAMP(p.completed_at)*1000) FROM candidate_video_progress p JOIN training_video v ON v.id=p.video_id WHERE v.training_id=t.id AND p.session_id=s.id) videoCompletedAt,
+  (SELECT MAX(UNIX_TIMESTAMP(p.completed_at)*1000) FROM candidate_video_progress p JOIN training_video v ON v.id=p.video_id WHERE v.training_id=t.id AND p.session_id=s.id AND NOT EXISTS (SELECT 1 FROM training_video_exemption ex WHERE ex.video_id=v.id AND ex.employee_id=#{employeeId})) videoCompletedAt,
   (SELECT MAX(UNIX_TIMESTAMP(p.completed_at)*1000) FROM candidate_material_progress p JOIN training_material m ON m.id=p.material_id WHERE m.training_id=t.id AND p.session_id=s.id) readingCompletedAt,
   a.name examName,a.start_at examStartAt,a.end_at examEndAt,a.status examLifecycle,
   a.allow_retake allowRetake,a.max_attempts maxAttempts,a.show_result_immediately resultVisible,
@@ -31,11 +31,11 @@ ORDER BY ta.assigned_at DESC,t.id DESC
 
   </select>
   <select id="findTrainingMaterials" resultType="java.util.LinkedHashMap">
-    SELECT v.id,v.title,'VIDEO' materialType,1 totalUnits,COALESCE(p.completed,0) completedUnits,COALESCE(p.studied_seconds,0) studiedSeconds,UNIX_TIMESTAMP(p.completed_at)*1000 completedAt
+    SELECT v.id,v.title,'VIDEO' materialType,1 totalUnits,COALESCE(p.completed,0) completedUnits,EXISTS(SELECT 1 FROM training_video_exemption ex WHERE ex.video_id=v.id AND ex.employee_id=#{employeeId}) optional,COALESCE(p.studied_seconds,0) studiedSeconds,UNIX_TIMESTAMP(p.completed_at)*1000 completedAt
 FROM training_video v LEFT JOIN candidate_video_progress p ON p.video_id=v.id AND p.session_id=#{videoSessionId} WHERE v.training_id=#{trainingId}
 UNION ALL
 SELECT m.id,m.title,m.material_type materialType,m.page_count totalUnits,
-  COALESCE(SUM(p.completed),0) completedUnits,COALESCE(SUM(p.studied_seconds),0) studiedSeconds,
+  COALESCE(SUM(p.completed),0) completedUnits,0 optional,COALESCE(SUM(p.studied_seconds),0) studiedSeconds,
   CASE WHEN SUM(p.completed)=m.page_count THEN MAX(UNIX_TIMESTAMP(p.completed_at)*1000) END completedAt
 FROM training_material m LEFT JOIN candidate_material_progress p ON p.material_id=m.id AND p.session_id=#{materialSessionId}
 WHERE m.training_id=#{materialTrainingId} GROUP BY m.id,m.title,m.material_type,m.page_count

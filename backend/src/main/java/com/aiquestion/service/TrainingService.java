@@ -330,16 +330,7 @@ public class TrainingService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "请先删除培训材料，再删除培训");
         var paths = new LinkedHashSet<>(persistence.findVideoStoragePaths(id));
         // This path only deletes never-started, unused tasks. Keep references belonging to other training.
-        for (var binding : persistence.findDeletionBindings(id, user)) {
-            try {
-                var ids = json.readValue(binding.get("training_ids").toString(), new TypeReference<List<Long>>() {});
-                var kept = ids.stream().filter(value -> value != id).toList();
-                long employee = ((Number) binding.get("employee_id")).longValue();
-                long paper = ((Number) binding.get("paper_id")).longValue();
-                if (kept.isEmpty()) persistence.deleteEmptyBinding(user, employee, paper);
-                else persistence.updateDeletionBinding(user, employee, paper, encode(kept), kept.size() > 1);
-            } catch (java.io.IOException e) { throw new IllegalStateException(e); }
-        }
+        TrainingBindingRelease.removeReferences(persistence, json, id, user, employee -> true);
         persistence.deleteTraining(id);
         if (previousAssessment != null) persistence.deleteUnusedManagedExam(previousAssessment, user);
         paths.forEach(path -> cleanupUnreferencedVideo(path, "training_deleted"));
@@ -439,18 +430,19 @@ public class TrainingService {
 
     @Transactional
     public void submit(long id, Submission command, long user) {
+        var locked = row(id, true);
         requireLearner(id, user);
-        saveSurvey(id, command, "user_id", user);
+        saveSurvey(locked, id, command, "user_id", user);
     }
 
     @Transactional
     public void submitEmployee(long id, Submission command, com.aiquestion.service.AccountService.Profile employee) {
+        var locked = row(id, true);
         requireEmployeeSurvey(id, employee);
-        saveSurvey(id, command, "employee_id", employee.userId());
+        saveSurvey(locked, id, command, "employee_id", employee.userId());
     }
 
-    private void saveSurvey(long id, Submission command, String identityColumn, long accountId) {
-        var r = row(id, true);
+    private void saveSurvey(Map<String, Object> r, long id, Submission command, String identityColumn, long accountId) {
         if (!enabled(r))
             throw new BusinessException(ErrorCode.BAD_REQUEST, "评估已关闭");
         if (!Objects.equals(command.version(), ((Number) r.get("version")).intValue()))

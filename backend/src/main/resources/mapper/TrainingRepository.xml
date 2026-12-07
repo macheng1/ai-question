@@ -133,7 +133,7 @@
     DELETE FROM training_video WHERE id=#{videoId} AND training_id=#{trainingId}
   </delete>
   <select id="findReviewVideos" resultType="java.util.LinkedHashMap">
-    SELECT id,title FROM training_video WHERE training_id=#{trainingId} ORDER BY sort_order,id
+    SELECT v.id,v.title,EXISTS (SELECT 1 FROM training_video_exemption ex WHERE ex.video_id=v.id AND ex.employee_id=#{employeeId}) optional FROM training_video v WHERE v.training_id=#{trainingId} ORDER BY v.sort_order,v.id
   </select>
   <select id="findVideoIds" resultType="java.lang.Long">
     SELECT id FROM training_video WHERE training_id=#{trainingId}

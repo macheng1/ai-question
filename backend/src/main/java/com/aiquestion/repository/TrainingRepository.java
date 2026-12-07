@@ -88,7 +88,7 @@ public interface TrainingRepository {
   int syncEndedExamSchedule(@Param("trainingId") Long trainingId);
 
   int endTraining(@Param("trainingId") Long trainingId);
-  List<Map<String, Object>> findReviewVideos(@Param("trainingId") Long trainingId);
+  List<Map<String, Object>> findReviewVideos(@Param("trainingId") Long trainingId, @Param("employeeId") long employeeId);
   List<Long> findVideoIds(@Param("trainingId") Long trainingId);
   int updateVideoOrder(@Param("sortOrder") int sortOrder, @Param("trainingId") Long trainingId, @Param("videoId") Long videoId);
   boolean hasVideoReference(@Param("path") String path);

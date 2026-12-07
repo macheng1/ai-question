@@ -55,6 +55,7 @@ class MyBatisMigrationIntegrationTest {
   @Autowired DataSource dataSource;
   @Autowired JwtTokenService tokens;
   @Autowired TrainingService trainings;
+  @Autowired TrainingVideoCorrection videoCorrections;
   @Autowired PreparedVideoRepository preparedRepo;
   @Autowired PreparedTrainingVideos preparedVideos;
   @Autowired TrainingCopyService copies;
@@ -87,6 +88,40 @@ class MyBatisMigrationIntegrationTest {
     department = insert("INSERT INTO organization_department(created_by,name) VALUES(?,?)", owner, "研发-" + suffix);
     employee = insert("INSERT INTO organization_employee(created_by,department_id,name,phone) VALUES(?,?,'测试学员',?)", owner, department, phone);
     authorization = "Bearer " + tokens.issue(new AccountIdentity(owner, AccountType.ADMIN, owner)).accessToken();
+  }
+
+  @Test void correctionPreviewChecksVersionAndExpiryAndConfirmationIsIdempotent() throws Exception {
+    long id = createTraining(null, false);
+    String path = "/management/maintenance/trainings/" + id + "/corrections";
+    int version = jdbc.queryForObject("SELECT version FROM training WHERE id=?", Integer.class, id);
+    var change = Map.of("kind","TIME","reason","修正截止时间","version",version,
+        "startAt", LocalDateTime.now().minusDays(2).withNano(0).toString(),
+        "endAt", LocalDateTime.now().plusDays(5).withNano(0).toString());
+    String first = request(post(path+"/preview").header("Authorization",authorization), change).path("id").asText();
+    String second = request(post(path+"/preview").header("Authorization",authorization), change).path("id").asText();
+    String expired = request(post(path+"/preview").header("Authorization",authorization), change).path("id").asText();
+    jdbc.update("UPDATE training_correction SET expires_at=0 WHERE id=?",expired);
+    mvc.perform(post(path+"/"+expired+"/execute").header("Authorization",authorization)).andExpect(status().isBadRequest());
+    var applied = request(post(path+"/"+first+"/execute").header("Authorization",authorization), Map.of());
+    assertEquals(applied, request(post(path+"/"+first+"/execute").header("Authorization",authorization), Map.of()));
+    mvc.perform(post(path+"/"+second+"/execute").header("Authorization",authorization)).andExpect(status().isBadRequest());
+    var history = request(get(path).header("Authorization",authorization), Map.of());
+    assertEquals(1,history.size());
+    assertEquals("修正截止时间",history.get(0).path("reason").asText());
+    assertEquals(applied,history.get(0).path("impact"));
+  }
+
+  @Test void scopeCorrectionTrimsUntouchedAssignmentsThroughMaintenanceOnly() throws Exception {
+    createConcurrentExamEmployee();
+    long id = createTraining(null, false);
+    String path = "/management/maintenance/trainings/" + id + "/corrections";
+    var change = Map.of("kind","SCOPE","reason","纠正误选人员","scope",Map.of("type","USERS","ids",List.of(employee)),
+        "version",jdbc.queryForObject("SELECT version FROM training WHERE id=?", Integer.class, id));
+    var preview = request(post(path+"/preview").header("Authorization",authorization), change);
+    assertEquals(1,preview.path("impact").path("counts").path("removed").asInt());
+    var result = request(post(path+"/"+preview.path("id").asText()+"/execute").header("Authorization",authorization), Map.of());
+    assertEquals(1,result.path("removed").asInt());
+    assertEquals(List.of(employee),jdbc.queryForList("SELECT employee_id FROM training_audience WHERE training_id=?",Long.class,id));
   }
 
   @Test void employeeInsertReturnsGeneratedIdAndNullableFieldsWithoutChangingOtherTenants() throws Exception {
@@ -1151,6 +1186,114 @@ class MyBatisMigrationIntegrationTest {
       assertTrue(after.containsKey("validation_balance"));assertNull(after.remove("validation_balance"));
       assertEquals(before,after);
     } finally {jdbc.execute("DROP TABLE "+table);}
+  }
+
+  @Test void supplementalVideoFreezesRequirementsWithoutInventingProgress() throws Exception {
+    String extraPhone = "136" + String.format("%08d", SEQUENCE.incrementAndGet());
+    long late = insert("INSERT INTO organization_employee(created_by,department_id,name,phone) VALUES(?,?,'新学员',?)", owner, department, extraPhone);
+    long training = createTraining(null, false);
+    long original = accountingVideo(training);
+    learning.learning(-training, employee, "测试学员", phone);
+    jdbc.update("UPDATE candidate_video_progress SET completed=TRUE,completed_at=CURRENT_TIMESTAMP(3),studied_seconds=10 WHERE video_id=?", original);
+    var before = learnerRecords.detail(new AccountIdentity(employee, AccountType.EMPLOYEE, owner), training).get("training");
+    String upload = UUID.randomUUID().toString();
+    preparedRepo.reserve(new PreparedVideoRepository.Ticket(upload, owner, "补充.mp4", 50, "eds:training-videos/"+upload+".mp4", "READY", System.currentTimeMillis()+60000));
+    assertThrows(BusinessException.class, () -> videoCorrections.preview(training, owner+1, upload));
+    var preview = videoCorrections.preview(training, owner, upload);
+    assertEquals(1, preview.get("requiredCount"));
+    assertEquals(1, preview.get("optionalCount"));
+    assertNotNull(preparedRepo.find(upload));
+    String path = "/management/maintenance/trainings/" + training + "/corrections";
+    var change = Map.of("kind", "VIDEO", "reason", "补充课程视频", "uploadId", upload,
+        "version", jdbc.queryForObject("SELECT version FROM training WHERE id=?", Integer.class, training));
+    String op = request(post(path+"/preview").header("Authorization",authorization), change).path("id").asText();
+    var result = request(post(path+"/"+op+"/execute").header("Authorization",authorization), Map.of());
+    assertEquals(preview.get("scopeHash"), result.path("scopeHash").asText());
+    assertEquals(result, request(post(path+"/"+op+"/execute").header("Authorization",authorization), Map.of()));
+    long video = result.path("videoId").asLong();
+    assertThrows(BusinessException.class, () -> videoCorrections.apply(training, owner, upload));
+    assertEquals(List.of(employee), jdbc.queryForList("SELECT employee_id FROM training_video_exemption WHERE video_id=?",Long.class, video));
+    assertEquals(before, learnerRecords.detail(new AccountIdentity(employee, AccountType.EMPLOYEE, owner), training).get("training"));
+    assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM candidate_video_progress WHERE video_id=?",Integer.class,video));
+    assertTrue(trainingLogs.completedParticipants(training,owner).contains(employee));
+    var current = (List<Map<String,Object>>)learning.learning(-training,employee,"测试学员",phone).get("videos");
+    var optional = current.stream().filter(v -> ((Number)v.get("id")).longValue()==video).findFirst().orElseThrow();
+    assertTrue(RepositoryRows.booleanValue(optional,"optional"));
+    assertFalse(RepositoryRows.booleanValue(optional,"completed"));
+    learning.requireComplete(-training, employee);
+    learning.learning(-training,late,"新学员",extraPhone);
+    jdbc.update("UPDATE candidate_video_progress p JOIN candidate_learning_session s ON s.id=p.session_id SET p.completed=TRUE WHERE p.video_id=? AND s.employee_id=?", original,late);
+    assertThrows(BusinessException.class, () -> learning.requireComplete(-training,late));
+  }
+
+  @Test void learnerWhoFinishedMaterialsButNeverStartedExamMustWatchSupplement() throws Exception {
+    long exam = createExam();
+    long training = createTraining(exam, false);
+    long original = accountingVideo(training);
+    learning.learning(exam, employee, "测试学员", phone);
+    jdbc.update("UPDATE candidate_video_progress SET completed=TRUE WHERE video_id=?", original);
+    learning.requireComplete(exam, employee);
+    String upload = UUID.randomUUID().toString();
+    preparedRepo.reserve(new PreparedVideoRepository.Ticket(upload, owner, "补充.mp4", 50,
+        "eds:training-videos/"+upload+".mp4", "READY", System.currentTimeMillis()+60000));
+    assertEquals(0, videoCorrections.preview(training, owner, upload).get("optionalCount"));
+    long added = ((Number)videoCorrections.apply(training, owner, upload).get("videoId")).longValue();
+    var command = new com.aiquestion.controller.PublicExamController.CandidateCommand("测试学员",phone);
+    assertThrows(BusinessException.class, () -> publicExams.start(exam, employee, command));
+    learning.learning(exam, employee, "测试学员", phone);
+    jdbc.update("UPDATE candidate_video_progress SET completed=TRUE WHERE video_id=?", added);
+    assertNotNull(publicExams.start(exam, employee, command).data().get("attemptId"));
+  }
+
+  @Test void supplementalVideoExamExemptionChecksActualAttemptAndTargetAudience() throws Exception {
+    long exam = createExam();
+    String otherPhone = createConcurrentExamEmployee();
+    startAttempt(exam, "另一学员", otherPhone);
+    var command = trainingCommand(exam, false);
+    command.put("audience", Map.of("type", "USERS", "ids", List.of(employee)));
+    long target = request(post("/management/trainings").header("Authorization", authorization), command).path("id").asLong();
+    String upload = UUID.randomUUID().toString();
+    preparedRepo.reserve(new PreparedVideoRepository.Ticket(upload, owner, "补充.webm", 50, "eds:training-videos/"+upload+".webm", "READY", System.currentTimeMillis()+60000));
+    var started = publicExams.start(exam,employee,new com.aiquestion.controller.PublicExamController.CandidateCommand("测试学员",phone)).data();
+    assertNotNull(started.get("attemptId"));
+    // Historical exam entry survives even when it predates a learning session.
+    assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM candidate_learning_session WHERE task_id=? AND employee_id=?", Integer.class,exam,employee));
+    assertEquals(1,videoCorrections.preview(target, owner,upload).get("optionalCount"));
+    long video=((Number)videoCorrections.apply(target,owner,upload).get("videoId")).longValue();
+    assertEquals(List.of(employee),jdbc.queryForList("SELECT employee_id FROM training_video_exemption WHERE video_id=?", Long.class,video));
+    var session=learning.learning(exam,employee,"测试学员",phone);
+    assertTrue(((List<Map<String,Object>>)session.get("videos")).stream().anyMatch(v -> ((Number)v.get("id")).longValue()==video && RepositoryRows.booleanValue(v,"optional")));
+    learning.requireComplete(exam,employee);
+    assertEquals(started.get("attemptId"),publicExams.start(exam,employee,new com.aiquestion.controller.PublicExamController.CandidateCommand("测试学员",phone)).data().get("attemptId"));
+  }
+
+  @Test void supplementalVideoWaitsForUncommittedCompletion() throws Exception {
+    long training = createTraining(null,false);
+    learning.learning(-training,employee,"测试学员",phone);
+    String upload = UUID.randomUUID().toString();
+    preparedRepo.reserve(new PreparedVideoRepository.Ticket(upload, owner, "补充.mp4", 50, "eds:training-videos/"+upload+".mp4", "READY", System.currentTimeMillis()+60000));
+    assertEquals(0,videoCorrections.preview(training,owner,upload).get("optionalCount"));
+    var entered = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    var pool = Executors.newFixedThreadPool(2);
+    try {
+      var completion = pool.submit(() -> readingTransaction().execute(status -> {
+        learning.requireComplete(-training,employee);
+        entered.countDown();
+        awaitRelease(release);
+        return true;
+      }));
+      assertTrue(entered.await(5,TimeUnit.SECONDS));
+      var apply = pool.submit(() -> videoCorrections.apply(training,owner,upload));
+      assertThrows(java.util.concurrent.TimeoutException.class, () -> apply.get(300,TimeUnit.MILLISECONDS));
+      release.countDown();
+      completion.get(5,TimeUnit.SECONDS);
+      assertEquals(1,apply.get(5,TimeUnit.SECONDS).get("optionalCount"));
+    } finally {
+      release.countDown();
+      pool.shutdownNow();
+      pool.awaitTermination(5,TimeUnit.SECONDS);
+    }
   }
 
   private long accountingVideo(long training) {

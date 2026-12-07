@@ -28,6 +28,21 @@
   <select id="findAssignments" resultType="java.util.LinkedHashMap">
     SELECT employee_id,assigned_at FROM training_audience WHERE training_id=#{trainingId}
   </select>
+  <select id="findEmployeesWithHistory" resultType="java.lang.Long">
+    SELECT r.employee_id FROM training_audience r JOIN training t ON t.id=r.training_id
+    WHERE r.training_id=#{trainingId} AND (
+      EXISTS (SELECT 1 FROM candidate_learning_session s
+        WHERE (s.training_id=t.id OR s.task_id=t.assessment_id) AND
+        (s.employee_id=r.employee_id OR (s.employee_id IS NULL AND s.candidate_name=r.candidate_name AND s.phone=r.phone)))
+      OR EXISTS (SELECT 1 FROM assessment_participant p WHERE p.task_id=t.assessment_id AND
+        (p.employee_id=r.employee_id OR (p.employee_id IS NULL AND p.candidate_name=r.candidate_name AND p.phone=r.phone)))
+      OR EXISTS (SELECT 1 FROM training_survey_response s LEFT JOIN app_user u ON u.id=s.user_id
+        WHERE s.training_id=t.id AND (s.employee_id=r.employee_id OR
+          (s.employee_id IS NULL AND u.name=r.candidate_name AND u.phone=r.phone))))
+  </select>
+  <delete id="deleteAssignment">
+    DELETE FROM training_audience WHERE training_id=#{trainingId} AND employee_id=#{employeeId}
+  </delete>
   <delete id="deleteAudience">
     DELETE FROM training_audience WHERE training_id=#{trainingId}
   </delete>

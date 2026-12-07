@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.aiquestion.repository.TrainingVideoCorrectionRepository">
+  <select id="lockHasExam" resultType="java.lang.Boolean">
+    SELECT (assessment_id IS NOT NULL) FROM training WHERE id=#{id} AND created_by=#{owner} FOR UPDATE
+  </select>
+  <select id="recipients" resultType="long">
+    SELECT employee_id FROM training_audience WHERE training_id=#{id} ORDER BY employee_id
+  </select>
+  <select id="enteredExam" resultType="long">
+    SELECT DISTINCT p.employee_id FROM training t
+    JOIN assessment_participant p ON p.task_id=t.assessment_id
+    JOIN assessment_attempt x ON x.participant_id=p.id AND x.task_id=t.assessment_id
+    JOIN training_audience a ON a.training_id=t.id AND a.employee_id=p.employee_id
+    WHERE t.id=#{id}
+  </select>
+  <select id="nextOrder" resultType="int">
+    SELECT COALESCE(MAX(sort_order),0)+1 FROM training_video WHERE training_id=#{id}
+  </select>
+  <insert id="insertVideo" useGeneratedKeys="true" keyProperty="generated.id">
+    INSERT INTO training_video(training_id,title,storage_path,content_type,sort_order)
+    VALUES(#{id},#{name},#{key},#{type},#{sort})
+  </insert>
+  <insert id="exempt">
+    INSERT INTO training_video_exemption(video_id,employee_id) VALUES
+    <foreach collection="employees" item="employee" separator=",">(#{video},#{employee})</foreach>
+  </insert>
+</mapper>

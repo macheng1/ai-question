@@ -17,6 +17,8 @@ public interface TrainingAudienceRepository {
   List<Map<String, Object>> findActiveEmployees(@Param("ownerId") Long ownerId);
   List<Long> findActiveDepartmentIds(@Param("ownerId") Long ownerId);
   List<Map<String, Object>> findAssignments(@Param("trainingId") Long trainingId);
+  List<Long> findEmployeesWithHistory(@Param("trainingId") long trainingId);
+  int deleteAssignment(@Param("trainingId") long trainingId, @Param("employeeId") long employeeId);
   int deleteAudience(@Param("trainingId") Long trainingId);
   int deleteScopeTargets(@Param("trainingId") Long trainingId);
   int updateAudienceType(@Param("audienceType") String audienceType, @Param("trainingId") Long trainingId);

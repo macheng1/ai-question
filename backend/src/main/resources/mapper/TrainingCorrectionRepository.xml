@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.aiquestion.repository.TrainingCorrectionRepository">
+  <insert id="insert">
+    INSERT INTO training_correction(id,owner_id,training_id,training_name,training_version,kind,reason,request_json,impact_json,expires_at)
+    VALUES(#{id},#{owner},#{training},#{name},#{version},#{kind},#{reason},#{request},#{impact},#{expires})
+  </insert>
+  <select id="lock" resultType="map">
+    SELECT training_version,request_json,impact_json,result_json,expires_at FROM training_correction
+    WHERE id=#{id} AND owner_id=#{owner} AND training_id=#{training} FOR UPDATE
+  </select>
+  <update id="complete">UPDATE training_correction SET result_json=#{result}, applied_at=CURRENT_TIMESTAMP(3) WHERE id=#{id}</update>
+  <select id="history" resultType="map">
+    SELECT id,owner_id AS operatorId,training_name AS trainingName,kind,reason,impact_json AS impactJson,
+           UNIX_TIMESTAMP(applied_at)*1000 AS appliedAt FROM training_correction
+    WHERE owner_id=#{owner} AND training_id=#{training} AND applied_at IS NOT NULL ORDER BY applied_at DESC,id DESC LIMIT 20
+  </select>
+</mapper>

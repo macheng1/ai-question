@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.aiquestion.repository.TrainingTimeCorrectionRepository">
+  <select id="schedule" resultType="java.util.LinkedHashMap">
+    SELECT t.id,t.name,t.start_at startAt,t.end_at endAt,t.assessment_id assessmentId,
+           a.id ownedExamId,CAST(UNIX_TIMESTAMP(a.start_at)*1000 AS SIGNED) examStartMillis,
+           CAST(UNIX_TIMESTAMP(a.end_at)*1000 AS SIGNED) examEndMillis,a.status examStatus,a.duration_minutes durationMinutes
+    FROM training t LEFT JOIN assessment_task a ON a.id=t.assessment_id AND a.created_by=t.created_by
+    WHERE t.id=#{id} AND t.created_by=#{owner}
+  </select>
+  <select id="linkedTrainings" resultType="java.util.LinkedHashMap">
+    SELECT id,name,created_by ownerId,end_at endAt FROM training WHERE assessment_id=#{exam} ORDER BY id
+  </select>
+  <select id="hasHistory" resultType="boolean">
+    SELECT EXISTS(SELECT 1 FROM training_survey_response WHERE training_id=#{id})
+        OR EXISTS(SELECT 1 FROM training_video_progress p JOIN training_video v ON v.id=p.video_id WHERE v.training_id=#{id})
+        OR EXISTS(SELECT 1 FROM candidate_video_progress p JOIN training_video v ON v.id=p.video_id WHERE v.training_id=#{id})
+        OR EXISTS(SELECT 1 FROM candidate_material_progress p JOIN training_material m ON m.id=p.material_id WHERE m.training_id=#{id})
+        OR EXISTS(SELECT 1 FROM candidate_learning_session s WHERE s.training_id=#{id}
+           OR (s.task_id=#{exam} AND (#{allExam} OR EXISTS(
+              SELECT 1 FROM training_audience r WHERE r.training_id=#{id} AND r.employee_id=s.employee_id))))
+        OR EXISTS(SELECT 1 FROM assessment_attempt a JOIN assessment_participant p ON p.id=a.participant_id
+           WHERE a.task_id=#{exam} AND (#{allExam} OR EXISTS(
+              SELECT 1 FROM training_audience r WHERE r.training_id=#{id} AND r.employee_id=p.employee_id)))
+  </select>
+  <select id="openAttemptStarts" resultType="java.lang.Long">
+    SELECT CAST(UNIX_TIMESTAMP(started_at)*1000 AS SIGNED) FROM assessment_attempt WHERE task_id=#{exam} AND status='IN_PROGRESS'
+  </select>
+  <update id="updateTraining">
+    UPDATE training SET start_at=#{start},end_at=#{end} WHERE id=#{id} AND created_by=#{owner}
+  </update>
+  <update id="updateExam">
+    UPDATE assessment_task SET start_at=FROM_UNIXTIME(#{startMillis}/1000.0),end_at=FROM_UNIXTIME(#{endMillis}/1000.0),status=#{status} WHERE id=#{id} AND created_by=#{owner}
+  </update>
+</mapper>

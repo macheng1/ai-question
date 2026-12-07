@@ -28,7 +28,7 @@ public class TrainingReviewService {
 
     public Map<String, Object> list(AccountIdentity identity, long id) {
         authorize(identity, id);
-        var videos = trainings.findReviewVideos(id);
+        var videos = trainings.findReviewVideos(id, identity.accountId());
         return Map.of("videos", videos, "materials", materials.findMaterials(id));
     }
 

@@ -40,7 +40,7 @@
 SELECT t.id trainingId,t.name trainingName,t.assessment_id assessmentId,t.end_at trainingEnd,
  ta.employee_id employeeId,ta.candidate_name name,ta.phone,ta.department_id departmentId,ta.department_name departmentName,
  s.id sessionId,s.started_at startedAt,s.completed_at confirmedAt,
- COALESCE(tv.cnt,0)+COALESCE(tm.cnt,0) totalUnits,
+ COALESCE(tv.cnt,0)-(SELECT COUNT(*) FROM training_video_exemption ex JOIN training_video v ON v.id=ex.video_id WHERE ex.employee_id=ta.employee_id AND v.training_id=t.id)+COALESCE(tm.cnt,0) totalUnits,
  COALESCE(vp.completedCnt,0)+COALESCE(mp.completedCnt,0) completedUnits,
  COALESCE(vp.studiedSeconds,0)+COALESCE(mp.studiedSeconds,0) studiedSeconds,
  COALESCE(vp.missingDuration,0) missingDuration,
@@ -70,10 +70,12 @@ LEFT JOIN candidate_learning_session es ON es.task_id=t.assessment_id AND es.emp
 LEFT JOIN candidate_learning_session s ON s.id=COALESCE(GREATEST(ts.id,es.id),ts.id,es.id)
 LEFT JOIN (
   SELECT p.session_id,v.training_id,
-    SUM(CASE WHEN p.completed=1 THEN 1 ELSE 0 END) completedCnt,SUM(p.studied_seconds) studiedSeconds,
+    SUM(CASE WHEN p.completed=1 AND ex.video_id IS NULL THEN 1 ELSE 0 END) completedCnt,SUM(p.studied_seconds) studiedSeconds,
     SUM(CASE WHEN p.studied_seconds IS NULL AND (p.position_seconds&gt;0 OR p.completed=TRUE) THEN 1 ELSE 0 END) missingDuration,
-    MAX(p.completed_at) videoCompletedAt
+    MAX(CASE WHEN ex.video_id IS NULL THEN p.completed_at END) videoCompletedAt
   FROM candidate_video_progress p JOIN training_video v ON v.id=p.video_id
+  JOIN candidate_learning_session ls ON ls.id=p.session_id
+  LEFT JOIN training_video_exemption ex ON ex.video_id=v.id AND ex.employee_id=ls.employee_id
   JOIN training t ON t.id=v.training_id
   <include refid="progressEmployeeJoin"/>
   <include refid="baseConditions"/>

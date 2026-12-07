@@ -106,10 +106,24 @@ public class PreparedTrainingVideos {
     public Ticket consume(long owner, MultipartFile descriptor) throws IOException {
         String id = TrainingVideoUploads.descriptorId(descriptor);
         if (id == null || repository.find(id) == null) return null;
-        Ticket ticket = owned(repository.lock(id), owner);
+        return consumeReady(owner, id);
+    }
+
+    public Ticket previewReady(long owner, String id) {
+        return ready(repository.find(id), owner);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Ticket consumeReady(long owner, String id) {
+        Ticket ticket = ready(repository.lock(id), owner);
+        repository.remove(id);
+        return ticket;
+    }
+
+    private static Ticket ready(Ticket value, long owner) {
+        Ticket ticket = owned(value, owner);
         if (!"READY".equals(ticket.phase()))
             throw new BusinessException(ErrorCode.BAD_REQUEST, "视频尚未准备完成，请稍后重试");
-        repository.remove(id);
         return ticket;
     }
 

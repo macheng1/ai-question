@@ -15,7 +15,7 @@ import { saveLearningProgress, nextProgressRequestId } from "../progress-transpo
 import { videoPlaybackUrl } from "../video-playback";
 import { apiClient } from "@/lib/api/client";
 
-export type ExamVideo = { id: number; trainingId: number; title: string; positionSeconds: number; completed: boolean };
+export type ExamVideo = { id: number; trainingId: number; title: string; positionSeconds: number; completed: boolean; optional?: boolean };
 export type ExamLearning = { materials?: import("./TrainingMaterials").Material[]; token: string; videos: ExamVideo[]; trainings: { id: number; name: string; category?: string; requirementType?: string; surveyEnabled: boolean }[] };
 export const learningBase = (id:string) => Number(id)<0?`/public/courses/${-Number(id)}/learning`:`/public/exams/${id}/learning`;
 export async function loadExamLearning(examId: string, name: string, phone: string) {
@@ -32,7 +32,7 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
   const [leaving, setLeaving] = useState(false);
   const leavingRef = useRef(false);
   const [videos, setVideos] = useState(data.videos);
-  const [selectedId, setSelectedId] = useState(data.videos.find(v => !v.completed)?.id ?? data.videos[0]?.id);
+  const [selectedId, setSelectedId] = useState(data.videos.find(v => !v.optional && !v.completed)?.id ?? data.videos[0]?.id);
   const [source, setSource] = useState<{ videoId: number; url: string }>();
   const src = source && source.videoId === selectedId ? source.url : "";
   const [error, setError] = useState("");
@@ -46,8 +46,9 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
   const player = useRef<HTMLVideoElement>(null);
   const retrySave = useRef<(() => Promise<void>) | null>(null);
   const video = videos.find(v => v.id === selectedId);
-  const completedCount = videos.filter(v => v.completed).length;
-  const allCompleted = completedCount === videos.length;
+  const requiredVideos = videos.filter(v => !v.optional);
+  const completedCount = requiredVideos.filter(v => v.completed).length;
+  const allCompleted = completedCount === requiredVideos.length;
 
   useEffect(() => { if (error) Toast.error(error); }, [error]);
   useEffect(() => { if (saveError) Toast.warning(saveError); }, [saveError]);
@@ -253,10 +254,10 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
     <div className="h5-content">
       {src ? <VideoPlayer key={src} ref={player} src={src} width="100%" height="auto" style={{ aspectRatio: "16 / 9", borderRadius: 15, overflow: "hidden" }} autoPlay={false} clickToPlay defaultPlaybackRate={1} muted={false} playbackRateList={[{ label: "1.0x", value: 1 }]} theme="dark" volume={80} controlsList={["play", "time", "volume", "fullscreen"]} /> : !error && <div className="flex flex-col items-center justify-center gap-3 rounded-xl bg-slate-100" style={{ aspectRatio: "16 / 9" }}><Spin size="large" /><p className="text-sm text-slate-500">正在加载视频…</p></div>}
       {!reviewTrainingId && video && <div className="h5-video-resume"><IconClock /> {video.completed ? "本节视频已完成，可再次观看" : video.positionSeconds > 0 ? `已保存到 ${formatDuration(video.positionSeconds)}，下次可继续观看` : (Number(examId)<0?"观看进度自动保存，退出后可继续学习":"观看进度自动保存，完成学习后进入考试")}</div>}
-      <Typography.Title heading={1} className="h5-video-title !text-xl !leading-7 !mb-2">{video?.title || "培训视频学习"}</Typography.Title><p className="h5-muted">{reviewTrainingId ? "回看不计入学习时长，也不改变学习记录。" : Number(examId)<0?"请完整观看全部培训视频，进度自动保存。":"请完整观看全部培训视频。学习期间不占用考试答题时间。"}</p>
-      {!reviewTrainingId && <><div className="h5-lesson-progress"><Typography.Title heading={2} className="!text-sm">课程完成进度</Typography.Title><span>{completedCount} / {videos.length} 节</span></div>
-      <Progress percent={Math.round(completedCount / Math.max(1, videos.length) * 100)} stroke="#53ab8b" showInfo={false} /></>}
-      <div className="h5-lesson-list">{videos.map((v, i) => <Button key={v.id} block className={`h5-lesson ${v.id === selectedId ? "selected" : ""}`} theme="borderless" icon={v.completed ? <IconTick /> : <IconPlay />} disabled={saving || starting || leaving || recovering} onClick={async () => { try { player.current?.pause(); await retrySave.current?.(); setSelectedId(v.id); } catch(e) { Toast.error(e instanceof Error?e.message:"进度保存失败，请重试"); } }}>{i + 1}. {v.title}{!reviewTrainingId && <> · {v.completed ? "已完成" : "待完成"}</>}</Button>)}</div>
+      <Typography.Title heading={1} className="h5-video-title !text-xl !leading-7 !mb-2">{video?.title || "培训视频学习"}</Typography.Title><p className="h5-muted">{reviewTrainingId ? "回看不计入学习时长，也不改变学习记录。" : Number(examId)<0?"请完整观看必学视频，进度自动保存。":"请完整观看必学视频。学习期间不占用考试答题时间。"}</p>
+      {!reviewTrainingId && <><div className="h5-lesson-progress"><Typography.Title heading={2} className="!text-sm">课程完成进度</Typography.Title><span>{completedCount} / {requiredVideos.length} 节必学</span></div>
+      <Progress percent={allCompleted ? 100 : Math.round(completedCount / requiredVideos.length * 100)} stroke="#53ab8b" showInfo={false} /></>}
+      <div className="h5-lesson-list">{videos.map((v, i) => <Button key={v.id} block className={`h5-lesson ${v.id === selectedId ? "selected" : ""}`} theme="borderless" icon={v.completed ? <IconTick /> : <IconPlay />} disabled={saving || starting || leaving || recovering} onClick={async () => { try { player.current?.pause(); await retrySave.current?.(); setSelectedId(v.id); } catch(e) { Toast.error(e instanceof Error?e.message:"进度保存失败，请重试"); } }}>{i + 1}. {v.title}{!reviewTrainingId && <> · {v.optional ? "选学" : v.completed ? "已完成" : "待完成"}</>}</Button>)}</div>
       {(notice || saveError || error) && <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label="视频恢复操作">
         {notice && <Button disabled={recovering || !!saveError} onClick={() => void player.current?.play().catch(() => setNotice("请点击播放器中的播放按钮继续。"))}>继续播放</Button>}
         {saveError && <>
@@ -270,6 +271,6 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
       </div>}
 
     </div>
-    <div className="h5-bottom">{!reviewTrainingId && <><p>{allCompleted ? "全部视频已完成，可以继续" : "请先完成全部视频学习"}</p><Button block theme="solid" className="h5-primary" size="large" disabled={!allCompleted || saving || starting || leaving || recovering} loading={starting} onClick={onContinue}>{allCompleted ? continueLabel : "请先完成视频学习"}<IconArrowRight /></Button></>}<Button block theme="borderless" className="h5-link" disabled={saving || starting || leaving || recovering} onClick={async () => { try { player.current?.pause(); await retrySave.current?.(); onBack(); } catch(e) { Toast.error(e instanceof Error?e.message:"进度保存失败，请重试"); } }}>{reviewTrainingId ? "返回" : "返回填写信息"}</Button><Button block theme="borderless" className="h5-link" disabled={saving || starting || leaving || recovering} loading={leaving} onClick={() => void backToPersonalCenter()}>返回个人中心</Button></div>
+    <div className="h5-bottom">{!reviewTrainingId && <><p>{allCompleted ? "必学视频已完成，可以继续" : "请先完成必学视频"}</p><Button block theme="solid" className="h5-primary" size="large" disabled={!allCompleted || saving || starting || leaving || recovering} loading={starting} onClick={onContinue}>{allCompleted ? continueLabel : "请先完成视频学习"}<IconArrowRight /></Button></>}<Button block theme="borderless" className="h5-link" disabled={saving || starting || leaving || recovering} onClick={async () => { try { player.current?.pause(); await retrySave.current?.(); onBack(); } catch(e) { Toast.error(e instanceof Error?e.message:"进度保存失败，请重试"); } }}>{reviewTrainingId ? "返回" : "返回填写信息"}</Button><Button block theme="borderless" className="h5-link" disabled={saving || starting || leaving || recovering} loading={leaving} onClick={() => void backToPersonalCenter()}>返回个人中心</Button></div>
   </Layout.Content>;
 }

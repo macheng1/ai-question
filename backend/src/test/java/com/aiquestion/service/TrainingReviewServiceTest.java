@@ -13,18 +13,18 @@ class TrainingReviewServiceTest {
     final TrainingRepository trainings = mock(TrainingRepository.class);
     final TrainingMaterialRepository materials = mock(TrainingMaterialRepository.class);
     final TrainingAudienceRepository audience = mock(TrainingAudienceRepository.class);
-    final AccountIdentity identity = mock(AccountIdentity.class);
+    final AccountIdentity identity = new AccountIdentity(12L, com.aiquestion.security.AccountType.EMPLOYEE, 1L);
     final TrainingReviewService service = new TrainingReviewService(records, trainings, materials, audience);
 
     @Test void endedAssignedTrainingCanBeReviewedWithoutWritingProgress() {
         when(records.trainings(identity)).thenReturn(List.of(Map.of("id", 69L, "trainingEnded", true)));
         when(audience.countNotStartedTrainings(69L, false)).thenReturn(List.of(0));
-        when(trainings.findReviewVideos(69L)).thenReturn(List.of(Map.of("id", 3L, "title", "视频")));
+        when(trainings.findReviewVideos(69L, identity.accountId())).thenReturn(List.of(Map.of("id", 3L, "title", "视频")));
         when(materials.findMaterials(69L)).thenReturn(List.of(Map.of("id", 4L, "pageCount", 12)));
         var result = service.list(identity, 69L);
         assertEquals(List.of(Map.of("id", 3L, "title", "视频")), result.get("videos"));
         assertEquals(1, ((List<?>) result.get("materials")).size());
-        verify(trainings).findReviewVideos(69L);
+        verify(trainings).findReviewVideos(69L, identity.accountId());
         verify(materials).findMaterials(69L);
         verifyNoMoreInteractions(trainings, materials);
     }

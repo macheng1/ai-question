@@ -8,8 +8,9 @@
   </select>
   <select id="findCandidateCompletion" resultType="java.util.LinkedHashMap">
     SELECT s.employee_id,s.completed_at,
+(SELECT COUNT(*) FROM training_video_exemption ex JOIN training_video v ON v.id=ex.video_id WHERE v.training_id=t.id AND ex.employee_id=s.employee_id) optional_units,
 (SELECT COUNT(*) FROM candidate_video_progress p JOIN training_video v ON v.id=p.video_id
-  WHERE p.session_id=s.id AND v.training_id=t.id AND p.completed=TRUE) +
+  WHERE p.session_id=s.id AND v.training_id=t.id AND p.completed=TRUE AND NOT EXISTS (SELECT 1 FROM training_video_exemption ex WHERE ex.video_id=v.id AND ex.employee_id=s.employee_id)) +
 (SELECT COUNT(*) FROM candidate_material_progress p JOIN training_material m ON m.id=p.material_id
   WHERE p.session_id=s.id AND m.training_id=t.id AND p.completed=TRUE) completed_parts
 FROM candidate_learning_session s JOIN training t ON (t.assessment_id=s.task_id OR t.id=s.training_id)
@@ -18,6 +19,21 @@ WHERE t.id=#{trainingId} AND s.employee_id IS NOT NULL AND (s.training_id=t.id O
   </select>
   <select id="findLearningSessions" resultType="java.util.LinkedHashMap">
     SELECT s.id,s.employee_id employeeId,s.completed_at completedAt,s.candidate_name name,s.phone,s.task_id taskId,COALESCE(a.department_name,'') department FROM candidate_learning_session s JOIN training t ON (t.assessment_id=s.task_id OR t.id=s.training_id) LEFT JOIN training_audience a ON a.training_id=t.id AND a.employee_id=s.employee_id WHERE t.id=#{trainingId} AND (s.training_id=t.id OR a.employee_id IS NOT NULL) ORDER BY s.id DESC
+  </select>
+  <select id="findTrainingVideos" resultType="java.util.LinkedHashMap">
+    SELECT v.id,v.title FROM training_video v WHERE v.training_id=#{trainingId} ORDER BY v.sort_order,v.id
+  </select>
+  <select id="findVideoProgressBySessions" resultType="java.util.LinkedHashMap">
+    SELECT s.id sessionId,v.id videoId,(ex.video_id IS NOT NULL) optional,p.position_seconds positionSeconds,p.studied_seconds studiedSeconds,p.completed,p.first_studied_at firstStudiedAt,p.updated_at lastStudiedAt,p.completed_at completedAt FROM training_video v JOIN candidate_learning_session s ON s.id IN <foreach collection="sessionIds" item="sid" open="(" separator="," close=")">#{sid}</foreach> LEFT JOIN candidate_video_progress p ON p.session_id=s.id AND p.video_id=v.id LEFT JOIN training_video_exemption ex ON ex.video_id=v.id AND ex.employee_id=s.employee_id WHERE v.training_id=#{trainingId} AND (p.video_id IS NOT NULL OR ex.video_id IS NOT NULL)
+  </select>
+  <select id="findTrainingMaterialPages" resultType="java.util.LinkedHashMap">
+    SELECT m.id,m.title,p.page_number pageNumber,p.required_seconds requiredSeconds FROM training_material m JOIN training_material_page p ON p.material_id=m.id WHERE m.training_id=#{trainingId} ORDER BY m.sort_order,m.id,p.page_number
+  </select>
+  <select id="findMaterialProgressBySessions" resultType="java.util.LinkedHashMap">
+    SELECT r.session_id sessionId,r.material_id materialId,r.page_number pageNumber,r.studied_seconds studiedSeconds,r.completed,r.first_seen firstStudiedAt,r.last_seen lastStudiedAt,r.completed_at completedAt FROM candidate_material_progress r JOIN training_material m ON m.id=r.material_id WHERE m.training_id=#{trainingId} AND r.session_id IN <foreach collection="sessionIds" item="sid" open="(" separator="," close=")">#{sid}</foreach>
+  </select>
+  <select id="findCandidateAttemptsByEmployees" resultType="java.util.LinkedHashMap">
+    SELECT p.employee_id employeeId,a.id,a.attempt_no attemptNo,a.status,a.started_at startedAt,a.submitted_at submittedAt,CASE WHEN a.submitted_at IS NOT NULL THEN GREATEST(0,TIMESTAMPDIFF(SECOND,a.started_at,a.submitted_at)) END durationSeconds,CASE WHEN a.status='SUBMITTED' THEN a.score END score,a.total_score totalScore,CASE WHEN a.status='SUBMITTED' THEN a.passed END passed FROM assessment_attempt a JOIN assessment_participant p ON p.id=a.participant_id WHERE a.task_id=#{taskId} AND p.employee_id IN <foreach collection="employeeIds" item="eid" open="(" separator="," close=")">#{eid}</foreach> ORDER BY a.started_at,a.id
   </select>
   <select id="findVideoLogs" resultType="java.util.LinkedHashMap">
     SELECT v.id,v.title,p.position_seconds positionSeconds,p.studied_seconds studiedSeconds,p.completed,p.first_studied_at firstStudiedAt,p.updated_at lastStudiedAt,p.completed_at completedAt FROM training_video v LEFT JOIN candidate_video_progress p ON p.video_id=v.id AND p.session_id=#{trainingId} WHERE v.training_id=#{sessionTrainingId} ORDER BY v.sort_order,v.id

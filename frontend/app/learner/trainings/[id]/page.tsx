@@ -180,9 +180,9 @@ export default function TrainingDetail({
                   {
                     title: "材料",
                     dataIndex: "title",
-                    render: (title: string) => (
+                    render: (title: string, item) => (
                       <span className="block break-all text-sm leading-6">
-                        {title}
+                        {title}{item.optional ? "（选学）" : ""}
                       </span>
                     ),
                   },

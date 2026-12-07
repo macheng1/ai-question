@@ -33,6 +33,9 @@ public class CandidateLearningService {
         this.materialLearningService = materialLearningService;
         this.trainingAudienceService = trainingAudienceService;
         this.transactions = transactionManager == null ? null : new TransactionTemplate(transactionManager);
+        if (this.transactions != null) {
+            this.transactions.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED);
+        }
         Arrays.setAll(durationProbeLocks, i -> new Object());
     }
 
@@ -49,7 +52,9 @@ public class CandidateLearningService {
         requireComplete(task, trainingAudienceService.employeeId(task, name, phone));
     }
 
+    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public void requireComplete(long task, long employeeId) {
+        if (task < 0) persistence.lockStandaloneTraining(-task);
         trainingAudienceService.requireOpenTask(task, employeeId);
         int missing = com.aiquestion.repository.RepositoryRows.one(persistence.countIncompleteVideos(Math.abs(task), Math.abs(task), employeeId, task > 0));
         missing += com.aiquestion.repository.RepositoryRows.one(persistence.countIncompletePages(Math.abs(task), Math.abs(task), employeeId, task > 0));
@@ -119,6 +124,7 @@ public class CandidateLearningService {
 
     private Map<String, Object> saveProgress(long video, Map<String, Object> row, double position, boolean completed, String requestId) {
         long sessionId = ((Number) row.get("session_id")).longValue();
+        if (completed && row.get("training_id") instanceof Number training) persistence.lockStandaloneTraining(training.longValue());
         var saved = com.aiquestion.repository.RepositoryRows.one(persistence.lockVideoProgress(sessionId, video));
         if (requestId != null && requestId.equals(saved.get("last_request_id")))
             return Map.of("positionSeconds", saved.get("position_seconds"), "completed", com.aiquestion.repository.RepositoryRows.booleanValue(saved,"completed"));

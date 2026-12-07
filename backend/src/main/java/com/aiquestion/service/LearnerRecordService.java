@@ -88,7 +88,7 @@ public class LearnerRecordService {
     public Map<String, Object> detail(AccountIdentity identity, long trainingId) {
         var training = trainings(identity).stream().filter(r -> ((Number) r.get("id")).longValue() == trainingId).findFirst().orElseThrow(() -> new com.aiquestion.common.BusinessException(com.aiquestion.common.ErrorCode.NOT_FOUND, "培训不存在或未分配给你"));
         Object session = training.get("sessionId");
-        var materials = persistence.findTrainingMaterials(com.aiquestion.repository.RepositoryRows.nullableLong(session), trainingId, com.aiquestion.repository.RepositoryRows.nullableLong(session), trainingId);
+        var materials = persistence.findTrainingMaterials(com.aiquestion.repository.RepositoryRows.nullableLong(session), trainingId, com.aiquestion.repository.RepositoryRows.nullableLong(session), trainingId, identity.accountId());
         materials.forEach(row -> normalizeTime(row, "completedAt"));
         var attempts = exams(identity).stream().filter(r -> Objects.equals(r.get("taskId"), training.get("assessmentId"))).toList();
         return Map.of("training", training, "materials", materials, "attempts", attempts);

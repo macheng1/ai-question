@@ -450,7 +450,7 @@ export function ExamRunner({
       // 培训与考试使用统一开放时间，服务端会再次校验。
       if (!practice && new URLSearchParams(window.location.search).has("trainingId")) {
         const requiredLearning = await loadExamLearning(paper.id, name, phone);
-        if (requiredLearning.videos.some(video => !video.completed) || requiredLearning.materials?.some(material => !material.completed)) {
+        if (requiredLearning.videos.some(video => !video.optional && !video.completed) || requiredLearning.materials?.some(material => !material.completed)) {
           if (learningPage) setLearning(requiredLearning);
           else {
             const query = new URLSearchParams({ name: name.trim(), phone: phone.trim() });
@@ -476,7 +476,7 @@ export function ExamRunner({
       // 续考和已用完次数的成绩跳转维持原逻辑；新答题实例必须先完成全部关联视频。
       if (eligibility.canStart && !eligibility.inProgress) {
         const requiredLearning = await loadExamLearning(paper.id, name, phone);
-        if ((requiredLearning.videos.some(video => !video.completed) || requiredLearning.materials?.some(material => !material.completed))) {
+        if ((requiredLearning.videos.some(video => !video.optional && !video.completed) || requiredLearning.materials?.some(material => !material.completed))) {
           if (learningPage) setLearning(requiredLearning);
           else {
             const query = new URLSearchParams({ name: name.trim(), phone: phone.trim() });
@@ -620,7 +620,7 @@ export function ExamRunner({
     if (entryBlocked) return <div className="h5-empty">{entryMessage}</div>;
     if (!learning) return <div className="flex flex-col gap-4 py-8 text-center"><p>{learningError || "正在恢复学习进度…"}</p>{learningError && <Button onClick={() => window.location.reload()}>重新加载</Button>}</div>;
     const returnFromLearning = () => window.location.assign(new URLSearchParams(window.location.search).get("fromLearner") === "1" ? `/learner/trainings/${new URLSearchParams(window.location.search).get("trainingId")}` : withTraining(reviewAttemptId ? `/kaoshi/${paper.id}/result?attemptId=${reviewAttemptId}` : `/kaoshi/${paper.id}`));
-    return <ExamTrainingMaterials key={learning.token} examId={paper.id} data={learning} starting={starting} onBack={returnFromLearning} onContinue={reviewAttemptId ? returnFromLearning : beginExam} continueLabel={reviewAttemptId ? "返回考试结果" : undefined} />;
+    return <ExamTrainingMaterials key={JSON.stringify([learning.token, learning.videos.map(video => video.id)])} examId={paper.id} data={learning} starting={starting} onBack={returnFromLearning} onContinue={reviewAttemptId ? returnFromLearning : beginExam} continueLabel={reviewAttemptId ? "返回考试结果" : undefined} />;
   }
   if (stage === "info") return <Layout.Content className={compact ? "h5-form" : "h5-form h5-content"}>
     <Typography.Title heading={3} className="h5-section-title !text-base !mt-5 !mb-3">填写考生信息</Typography.Title><p className="h5-muted">{practice ? "无需登录，答完即可查看解析。" : "用于记录学习与成绩，请准确填写。"}</p>

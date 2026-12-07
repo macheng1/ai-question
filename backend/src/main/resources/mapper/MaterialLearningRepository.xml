@@ -18,7 +18,7 @@
   </select>
   <!-- Shared configuration lock: different learners may save concurrently; edits/deletes remain exclusive. -->
   <select id="lockMaterial" resultType="java.util.LinkedHashMap">
-    SELECT id,preview_status FROM training_material WHERE id=#{materialId} LOCK IN SHARE MODE
+    SELECT m.id,m.preview_status FROM training t JOIN training_material m ON m.training_id=t.id WHERE m.id=#{materialId} LOCK IN SHARE MODE
   </select>
   <select id="lockSession" resultType="java.util.LinkedHashMap">
     SELECT id FROM candidate_learning_session WHERE id=#{sessionId} FOR UPDATE

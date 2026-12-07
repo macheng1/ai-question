@@ -14,7 +14,7 @@ export function TrainingReview({ id, course, onBack }: { id: string; course: Omi
   useEffect(() => {
     const controller = new AbortController();
     setData(undefined); setError("");
-    apiClient.get<{ videos: { id: number; title: string }[]; materials: Omit<Material, "pages">[] }>(`/learner/trainings/${id}/review`, undefined, { signal: controller.signal })
+    apiClient.get<{ videos: { id: number; title: string; optional?: boolean }[]; materials: Omit<Material, "pages">[] }>(`/learner/trainings/${id}/review`, undefined, { signal: controller.signal })
       .then(result => {
         if (controller.signal.aborted) return;
         setData({ token: "", trainings: [{ ...course, id: Number(id) }],

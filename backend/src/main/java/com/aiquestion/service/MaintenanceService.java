@@ -68,7 +68,7 @@ public class MaintenanceService {
       MaintenanceTable.ASSESSMENT_ATTEMPT, MaintenanceTable.ASSESSMENT_ANSWER,
       MaintenanceTable.ASSESSMENT_ATTEMPT_QUESTION, MaintenanceTable.TRAINING_SURVEY_RESPONSE,
       MaintenanceTable.TRAINING_REMINDER_DELIVERY, MaintenanceTable.ASSESSMENT_CANDIDATE_GUARD,
-      MaintenanceTable.LEARNING_CLOCK);
+      MaintenanceTable.LEARNING_CLOCK, MaintenanceTable.TRAINING_VIDEO_EXEMPTION);
   private final MaintenanceRepository repo;
   private final TrainingAudienceService audience;
   private final ObjectMapper json;
@@ -78,7 +78,7 @@ public class MaintenanceService {
       MaintenanceTable.ASSESSMENT_ANSWER, MaintenanceTable.ASSESSMENT_ATTEMPT_QUESTION,
       MaintenanceTable.ASSESSMENT_ATTEMPT, MaintenanceTable.ASSESSMENT_PARTICIPANT,
       MaintenanceTable.CANDIDATE_VIDEO_PROGRESS, MaintenanceTable.CANDIDATE_MATERIAL_PROGRESS,
-      MaintenanceTable.CANDIDATE_LEARNING_SESSION, MaintenanceTable.TRAINING_VIDEO_PROGRESS,
+      MaintenanceTable.CANDIDATE_LEARNING_SESSION, MaintenanceTable.TRAINING_VIDEO_PROGRESS, MaintenanceTable.TRAINING_VIDEO_EXEMPTION,
       MaintenanceTable.TRAINING_SURVEY_RESPONSE, MaintenanceTable.TRAINING_REMINDER_DELIVERY,
       MaintenanceTable.TRAINING_AUDIENCE, MaintenanceTable.ASSESSMENT_ROSTER,
       MaintenanceTable.ASSESSMENT_CANDIDATE_GUARD, MaintenanceTable.TRAINING_SCOPE_TARGET,
@@ -98,7 +98,7 @@ public class MaintenanceService {
     this.repo = repo; this.audience = audience;
     this.json = json.copy().configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true);
     transaction = new TransactionTemplate(manager);
-    transaction.setIsolationLevel(TransactionDefinition.ISOLATION_SERIALIZABLE);
+    transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
     transaction.setTimeout(60);
   }
 
@@ -203,22 +203,26 @@ public class MaintenanceService {
       rows.put(table, found);
     }
     // Department membership and names must also remain identical between preview and execution.
-    var digest = encode(List.of(selection, trainings, employees, rows));
-    return new Snapshot(scope, rows, targets(trainings), targets(employees), sha256(digest));
+    return new Snapshot(scope, rows, targets(trainings), targets(employees),
+        sha256Json(List.of(selection, trainings, employees, rows)));
   }
 
   private void cleanBindings(Snapshot snapshot) {
+    var toDelete = new ArrayList<Map<String, Object>>();
     for (var row : snapshot.rows.get(MaintenanceTable.LEARNER_PAPER_BINDING)) {
       long employee = number(row.get("employee_id"));
       if (snapshot.scope.enterprise || snapshot.scope.employeeIds.contains(employee)) {
-        repo.deleteRows(MaintenanceTable.LEARNER_PAPER_BINDING, List.of(row)); continue;
+        toDelete.add(row); continue;
       }
       try {
         var ids = json.readValue(row.get("training_ids").toString(), new TypeReference<List<Long>>() {});
         var kept = ids.stream().filter(x -> !snapshot.scope.trainingIds.contains(x)).toList();
-        if (kept.isEmpty()) repo.deleteRows(MaintenanceTable.LEARNER_PAPER_BINDING, List.of(row));
+        if (kept.isEmpty()) toDelete.add(row);
         else repo.updateBinding(snapshot.scope.owner, employee, number(row.get("paper_id")), encode(kept), kept.size() > 1);
       } catch (java.io.IOException ex) { throw new IllegalStateException("Invalid binding JSON", ex); }
+    }
+    for (int i = 0; i < toDelete.size(); i += 100) {
+      repo.deleteRows(MaintenanceTable.LEARNER_PAPER_BINDING, toDelete.subList(i, Math.min(i + 100, toDelete.size())));
     }
   }
   private static List<Long> nonempty(List<Long> values) { return values.isEmpty() ? List.of(0L) : values; }
@@ -228,6 +232,15 @@ public class MaintenanceService {
   }
   private String encode(Object value) {
     try { return json.writeValueAsString(value); } catch (java.io.IOException ex) { throw new IllegalStateException(ex); }
+  }
+  private String sha256Json(Object value) {
+    try {
+      var md = MessageDigest.getInstance("SHA-256");
+      try (var out = new java.security.DigestOutputStream(java.io.OutputStream.nullOutputStream(), md)) {
+        json.writeValue(out, value);
+      }
+      return HexFormat.of().formatHex(md.digest());
+    } catch (Exception ex) { throw new IllegalStateException(ex); }
   }
   private <T> T decode(String value, Class<T> type) {
     try { return json.readValue(value, type); } catch (java.io.IOException ex) { throw new IllegalStateException(ex); }

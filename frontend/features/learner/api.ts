@@ -69,6 +69,7 @@ export const getExamRecords = () =>
 export const getMistakes = () => apiClient.get<Mistake[]>("/learner/mistakes");
 
 export type LearningMaterialRecord = {
+  optional?: boolean;
   id: number;
   title: string;
   materialType: string;
