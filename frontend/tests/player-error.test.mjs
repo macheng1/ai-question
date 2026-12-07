@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { reportPlayerError } from "../features/trainings/player-error.ts";
+import { reportPlayerError, reportPlayerStall } from "../features/trainings/player-error.ts";
 
 test("offline error is sent on reconnect with original position and no raw diagnostic URL", async t => {
   const win = new EventTarget();
@@ -24,4 +24,23 @@ test("offline error is sent on reconnect with original position and no raw diagn
   assert.equal(body.position, 244.7);
   assert.equal(body.online, false);
   assert.ok(!options.body.includes("private"));
+});
+
+test("persistent stall reports PLAYBACK_STALLED with code 0 even when media.error is null", async t => {
+  const win = new EventTarget();
+  win.location = new URL("https://example.test/learning");
+  const fetchMock = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 204 }));
+  const oldWindow = globalThis.window;
+  globalThis.window = win;
+  Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
+  t.after(() => { globalThis.window = oldWindow; delete navigator.onLine; });
+  const media = { currentTime: 453.13, error: null, readyState: 2, networkState: 2 };
+  await reportPlayerStall("/api/video-playback/14?ticket=opaque", media);
+  assert.equal(fetchMock.mock.callCount(), 1);
+  const [url, options] = fetchMock.mock.calls[0].arguments;
+  assert.equal(url.href, "https://example.test/api/video-playback/14/errors");
+  const body = JSON.parse(options.body);
+  assert.equal(body.code, 0);
+  assert.equal(body.detail, "PLAYBACK_STALLED");
+  assert.equal(body.position, 453.13);
 });

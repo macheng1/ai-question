@@ -12,12 +12,19 @@ import com.aiquestion.security.VideoPlaybackTickets;
 import com.aiquestion.security.VideoPlaybackTickets.Source;
 import jakarta.servlet.http.HttpServletRequest;
 import com.aiquestion.service.*;
+import java.io.IOException;
+import java.util.List;
 import org.springframework.core.io.Resource;
+import org.springframework.core.io.support.ResourceRegion;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpRange;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
 public class VideoPlaybackController {
+    static final long MAX_RANGE_CHUNK_BYTES = 2L * 1024 * 1024;
     private static final Logger log = LoggerFactory.getLogger(VideoPlaybackController.class);
     private final AccountService accounts;
     private final TrainingReviewService review;
@@ -84,7 +91,7 @@ public class VideoPlaybackController {
                 case 2 -> "network";
                 case 3 -> "decode";
                 case 4 -> "source_not_supported";
-                default -> "unknown";
+                default -> "PLAYBACK_STALLED".equals(error.detail()) ? "stalled" : "unknown";
             };
             log.warn("video event=player_error training={} video={} source={} playbackRef={} reason={} code={} detail={} position={} readyState={} networkState={} online={} clientTimeMs={}",
                     grant.training(), video, grant.source(), VideoLog.id(error.ticket()), reason, error.code(),
@@ -93,12 +100,66 @@ public class VideoPlaybackController {
         return ResponseEntity.noContent().build();
     }
 
-    @GetMapping("/video-playback/{video}")
+    @GetMapping(value = "/video-playback/{video}", headers = "!" + HttpHeaders.RANGE)
     public ResponseEntity<Resource> content(@PathVariable long video, @RequestParam String ticket, HttpServletRequest request) {
+        ResponseEntity<Resource> full = loadVideo(video, ticket, request);
+        HttpHeaders headers = new HttpHeaders();
+        headers.putAll(full.getHeaders());
+        headers.set(HttpHeaders.ACCEPT_RANGES, "bytes");
+        return ResponseEntity.status(full.getStatusCode()).headers(headers).body(full.getBody());
+    }
+
+    @GetMapping(value = "/video-playback/{video}", headers = HttpHeaders.RANGE)
+    public ResponseEntity<ResourceRegion> contentRange(@PathVariable long video, @RequestParam String ticket,
+            @RequestHeader(HttpHeaders.RANGE) String rangeHeader, HttpServletRequest request) {
+        ResponseEntity<Resource> full = loadVideo(video, ticket, request);
+        Resource resource = full.getBody();
+        HttpHeaders headers = new HttpHeaders();
+        headers.putAll(full.getHeaders());
+        headers.set(HttpHeaders.ACCEPT_RANGES, "bytes");
+        if (resource == null) {
+            return ResponseEntity.status(full.getStatusCode()).headers(headers).build();
+        }
+        long contentLength;
+        try {
+            contentLength = resource.contentLength();
+        } catch (IOException ex) {
+            throw new BusinessException(ErrorCode.SYSTEM_ERROR, "视频读取失败，请重试");
+        }
+        if (contentLength <= 0) {
+            return rangeNotSatisfiable(headers, Math.max(contentLength, 0));
+        }
+        List<HttpRange> ranges;
+        try {
+            ranges = HttpRange.parseRanges(rangeHeader);
+        } catch (IllegalArgumentException ex) {
+            return rangeNotSatisfiable(headers, contentLength);
+        }
+        if (ranges.isEmpty()) {
+            return rangeNotSatisfiable(headers, contentLength);
+        }
+        HttpRange range = ranges.get(0);
+        long start = range.getRangeStart(contentLength);
+        long end = range.getRangeEnd(contentLength);
+        if (start < 0 || start >= contentLength || start > end) {
+            return rangeNotSatisfiable(headers, contentLength);
+        }
+        long length = Math.min(end - start + 1, MAX_RANGE_CHUNK_BYTES);
+        return ResponseEntity.status(HttpStatus.PARTIAL_CONTENT)
+                .headers(headers)
+                .body(new ResourceRegion(resource, start, length));
+    }
+
+    private ResponseEntity<Resource> loadVideo(long video, String ticket, HttpServletRequest request) {
         var grant = tickets.verify(video, ticket);
         request.setAttribute("videoPlaybackSource", grant.source());
         var row = trainings.video(grant.training(), video);
         if (row.get("log_owner_id") instanceof Number owner) com.aiquestion.common.BackendLogContext.bind(owner.longValue());
         return storage.content(row);
+    }
+
+    private ResponseEntity<ResourceRegion> rangeNotSatisfiable(HttpHeaders headers, long contentLength) {
+        headers.set(HttpHeaders.CONTENT_RANGE, "bytes */" + contentLength);
+        return ResponseEntity.status(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE).headers(headers).build();
     }
 }

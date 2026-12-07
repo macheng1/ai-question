@@ -12,7 +12,7 @@ import { flushActiveProgress, registerProgressSaver } from "../progress-navigati
 import { createVideoProgressTracker, retryVideoSave } from "../video-progress";
 import { createProgressQueue } from "../progress-queue";
 import { saveLearningProgress, nextProgressRequestId } from "../progress-transport";
-import { reportPlayerError } from "../player-error";
+import { reportPlayerError, reportPlayerStall } from "../player-error";
 import { videoPlaybackUrl } from "../video-playback";
 import { apiClient } from "@/lib/api/client";
 
@@ -24,6 +24,9 @@ export async function loadExamLearning(examId: string, name: string, phone: stri
   await confirmLearner(id < 0 ? "TRAINING" : "EXAM", Math.abs(id), name, phone);
   return apiClient.post<ExamLearning>(learningBase(examId), { name: name.trim(), phone: phone.trim() });
 }
+
+const STALL_RECOVERY_MS = 10_000;
+const MAX_AUTO_STALL_RELOADS = 2;
 
 /** 观看完成以服务端确认的进度为准，尚未观看的片段不能通过拖动跳过。 */
 export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting, continueLabel = "开始考试", onProgress, reviewTrainingId }: {
@@ -46,6 +49,8 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
   const [saving, setSaving] = useState(false);
   const player = useRef<HTMLVideoElement>(null);
   const retrySave = useRef<(() => Promise<void>) | null>(null);
+  const autoStallReloads = useRef(0);
+  const reviewResume = useRef<{ training: string; video: number; position: number } | null>(null);
   const video = videos.find(v => v.id === selectedId);
   const requiredVideos = videos.filter(v => !v.optional);
   const completedCount = requiredVideos.filter(v => v.completed).length;
@@ -83,6 +88,19 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
   }
 
 
+  function reloadReviewVideo() {
+    const position = player.current?.currentTime;
+    if (reviewTrainingId && selectedId && position !== undefined && Number.isFinite(position) && position > 0) {
+      reviewResume.current = { training: reviewTrainingId, video: selectedId, position };
+    }
+    setRetry(n => n + 1);
+  }
+
+  useEffect(() => {
+    autoStallReloads.current = 0;
+    reviewResume.current = null;
+  }, [selectedId, reviewTrainingId]);
+
   useEffect(() => {
     const controller = new AbortController();
     setSource(undefined); setError("");
@@ -97,19 +115,72 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
   useEffect(() => {
     const element = player.current;
     if (!element || !src || !video) return;
-    let reported = false;
+    let alive = true, reported = false, stallReported = false, stallNotified = false, stalledAt = -1;
+    let stallTimer: ReturnType<typeof setTimeout> | null = null;
     const mediaFailure = () => {
       if (!element.error || reported) return;
       reported = true;
       void reportPlayerError(src, element).catch(() => {});
     };
+    const clearStallWatch = () => {
+      if (stallTimer !== null) { clearTimeout(stallTimer); stallTimer = null; }
+    };
+    // Semi VideoPlayer only hides its stalled badge on `canplay`; clear it once playback is healthy or paused.
+    const clearStallBadge = () => {
+      if (!stallNotified || !alive || element.error) return;
+      stallNotified = false;
+      element.dispatchEvent(new Event("canplay"));
+    };
     if (reviewTrainingId) {
-      const failed = () => { setError("视频无法播放，请重新加载。"); mediaFailure(); };
-      element.addEventListener("error", failed);
+      let resumedAt = 0;
+      const restorePosition = () => {
+        const mark = reviewResume.current;
+        if (mark?.training !== reviewTrainingId || mark.video !== video.id || !Number.isFinite(element.duration)) return;
+        resumedAt = Math.min(mark.position, element.duration);
+        element.currentTime = resumedAt;
+        reviewResume.current = null;
+      };
+      const failed = () => { clearStallWatch(); setError("视频无法播放，请重新加载。"); mediaFailure(); };
+      const watchStall = (isStalled: boolean) => {
+        if (isStalled) {
+          stallNotified = true;
+          if (element.paused && element.readyState >= 2) { queueMicrotask(clearStallBadge); return; }
+        }
+        if (element.paused || element.ended || element.error || stallTimer !== null) return;
+        stalledAt = element.currentTime;
+        stallTimer = setTimeout(() => {
+          stallTimer = null;
+          if (!alive || element.paused || element.ended || element.error || document.visibilityState === "hidden") return;
+          if (Math.abs(element.currentTime - stalledAt) >= 0.5) return;
+          if (!stallReported) { stallReported = true; void reportPlayerStall(src, element).catch(() => {}); }
+          if ((typeof navigator === "undefined" || navigator.onLine !== false) && autoStallReloads.current < MAX_AUTO_STALL_RELOADS) {
+            autoStallReloads.current += 1;
+            setNotice("视频缓冲超时，正在自动重新加载…");
+            reloadReviewVideo();
+          } else {
+            setError("视频缓冲超时。可点击「重新加载视频」继续观看。");
+          }
+        }, STALL_RECOVERY_MS);
+      };
+      const onStalled = () => watchStall(true);
+      const onWaiting = () => watchStall(false);
+      const onResume = () => { clearStallWatch(); clearStallBadge(); };
+      const onCanPlay = () => { clearStallWatch(); stallNotified = false; };
+      const onPause = () => { clearStallWatch(); if (element.readyState >= 2) clearStallBadge(); };
+      const onTimeUpdate = () => {
+        if (stallTimer !== null && Math.abs(element.currentTime - stalledAt) >= 0.5) { clearStallWatch(); clearStallBadge(); }
+        if (autoStallReloads.current > 0 && element.currentTime - resumedAt > 1) autoStallReloads.current = 0;
+      };
+      const reviewListeners = { loadedmetadata: restorePosition, error: failed, stalled: onStalled, waiting: onWaiting, playing: onResume, canplay: onCanPlay, pause: onPause, ended: onResume, timeupdate: onTimeUpdate };
+      for (const [event, listener] of Object.entries(reviewListeners)) element.addEventListener(event, listener);
+      if (element.readyState >= 1) restorePosition();
       if (element.error) failed();
-      return () => element.removeEventListener("error", failed);
+      return () => {
+        alive = false; clearStallWatch();
+        for (const [event, listener] of Object.entries(reviewListeners)) element.removeEventListener(event, listener);
+      };
     }
-    let alive = true, lastSaved = video.positionSeconds, confirmed = video.positionSeconds;
+    let lastSaved = video.positionSeconds, confirmed = video.positionSeconds;
     let requested = false, finishRequested = false, initialized = false, blocked = false;
     let refreshRequested = false, savedComplete = video.completed, synchronizing = false;
     let playbackSync = false, synchronizedPlay = false;
@@ -190,11 +261,36 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
       const target = tracker.seek(element.currentTime, performance.now(), savedComplete);
       if (element.currentTime > target) element.currentTime = target;
     };
+    const watchStall = (isStalled: boolean) => {
+      if (isStalled) {
+        stallNotified = true;
+        if (element.paused && element.readyState >= 2) { queueMicrotask(clearStallBadge); return; }
+      }
+      if (element.paused || element.ended || blocked || synchronizing || leavingRef.current || element.error || stallTimer !== null) return;
+      stalledAt = element.currentTime;
+      stallTimer = setTimeout(() => {
+        stallTimer = null;
+        if (!alive || element.paused || element.ended || blocked || synchronizing || leavingRef.current || element.error || document.visibilityState === "hidden") return;
+        if (Math.abs(element.currentTime - stalledAt) >= 0.5) return;
+        if (!stallReported) { stallReported = true; void reportPlayerStall(src, element).catch(() => {}); }
+        if ((typeof navigator === "undefined" || navigator.onLine !== false) && autoStallReloads.current < MAX_AUTO_STALL_RELOADS) {
+          autoStallReloads.current += 1;
+          setNotice("视频缓冲超时，正在自动重新加载…");
+          void recover.current?.();
+        } else {
+          setError("视频缓冲超时。可点击「重新加载视频」，从已保存的位置继续。");
+        }
+      }, STALL_RECOVERY_MS);
+    };
     const tick = () => {
       sample();
+      if (stallTimer !== null && Math.abs(element.currentTime - stalledAt) >= 0.5) { clearStallWatch(); clearStallBadge(); }
+      if (autoStallReloads.current > 0 && Math.abs(element.currentTime - confirmed) >= 1) autoStallReloads.current = 0;
       if (!queue.pending() && !blocked && Math.abs(element.currentTime - lastSaved) >= 2) void persist().catch(() => {});
     };
     const pause = () => {
+      clearStallWatch();
+      if (element.readyState >= 2) clearStallBadge();
       if (playbackSync) return;
       tracker.stop(element.currentTime, performance.now());
       if (!blocked && !synchronizing) void persist(element.ended).catch(() => {});
@@ -228,27 +324,30 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
         finally { playbackSync = false; }
       })();
     };
-    const playing = () => { if (!playbackSync && !element.paused) tracker.start(element.currentTime, performance.now()); };
-    const waiting = () => tracker.stop(element.currentTime, performance.now());
-    const ended = () => { tracker.stop(element.currentTime, performance.now()); void persist(true).catch(() => {}); };
+    const playing = () => { clearStallWatch(); clearStallBadge(); if (!playbackSync && !element.paused) tracker.start(element.currentTime, performance.now()); };
+    const waiting = () => { tracker.stop(element.currentTime, performance.now()); watchStall(false); };
+    // A stalled download can still play buffered frames. Only waiting stops the playback clock.
+    const stalled = () => watchStall(true);
+    const canplay = () => { clearStallWatch(); stallNotified = false; };
+    const ended = () => { clearStallWatch(); clearStallBadge(); tracker.stop(element.currentTime, performance.now()); void persist(true).catch(() => {}); };
     const rate = () => { if (element.playbackRate !== 1) element.playbackRate = 1; };
     const flushOnLeave = () => { if (!savedComplete && !blocked && !synchronizing) void persist(element.ended).catch(() => {}); };
     const hide = () => {
-      if (document.visibilityState === "hidden") synchronizedPlay = false;
+      if (document.visibilityState === "hidden") { synchronizedPlay = false; clearStallWatch(); }
       if (document.visibilityState === "hidden" && !element.paused) {
         tracker.stop(element.currentTime, performance.now()); element.pause();
         setNotice("页面进入后台，视频已暂停。返回后点击继续播放。"); flushOnLeave();
       }
     };
-    const failed = () => { setError("视频加载失败。可重新加载视频，从已保存的位置继续。"); mediaFailure(); };
-    const listeners = { loadedmetadata: metadata, seeking: seek, timeupdate: tick, play, playing, waiting, pause, ended, ratechange: rate, error: failed };
+    const failed = () => { clearStallWatch(); setError("视频加载失败。可重新加载视频，从已保存的位置继续。"); mediaFailure(); };
+    const listeners = { loadedmetadata: metadata, seeking: seek, timeupdate: tick, play, playing, waiting, stalled, canplay, pause, ended, ratechange: rate, error: failed };
     window.addEventListener("pagehide", flushOnLeave);
     document.addEventListener("visibilitychange", hide);
     for (const [event, listener] of Object.entries(listeners)) element.addEventListener(event, listener);
     if (element.error) failed();
     if (element.readyState >= 1) metadata();
     return () => {
-      unregister(); flushOnLeave(); alive = false;
+      clearStallWatch(); unregister(); flushOnLeave(); alive = false;
       retrySave.current = null; recover.current = null;
       window.removeEventListener("pagehide", flushOnLeave);
       document.removeEventListener("visibilitychange", hide);
@@ -264,7 +363,8 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
       {video && <div className="mt-2 flex justify-end">
         <Button size="small" loading={recovering} disabled={saving || starting || leaving || recovering}
           onClick={() => {
-            if (reviewTrainingId || !src) setRetry(n => n + 1);
+            if (reviewTrainingId) reloadReviewVideo();
+            else if (!src) setRetry(n => n + 1);
             else return recover.current?.();
           }}>重新加载视频</Button>
       </div>}

@@ -1,6 +1,10 @@
 package com.aiquestion.service;
 
 import com.aiquestion.storage.ObjectStorage.StoredObject;
+import com.aiquestion.storage.FileStorageService;
+import com.aiquestion.controller.VideoPlaybackController;
+import com.aiquestion.security.VideoPlaybackTickets;
+import static org.mockito.Mockito.*;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.RandomAccessFile;
@@ -46,6 +50,52 @@ class TrainingVideoCacheTest {
     cache = new TrainingVideoCache(directory.toString(), limit, reserve);
   }
   @AfterEach void close() { if (cache != null) cache.close(); }
+
+  @Test void contiguousPlaybackRangesWithoutCacheReturnExactBytes() throws Exception {
+    init(0, 0);
+    int chunk = 2 * 1024 * 1024;
+    byte[] video = new byte[3 * chunk + 8192];
+    new java.util.Random(7).nextBytes(video);
+    AtomicInteger originBytes = new AtomicInteger();
+    var store = mock(FileStorageService.class);
+    when(store.open(key)).thenAnswer(invocation -> {
+      reads.incrementAndGet();
+      // Sequential origin: skipped prefixes must also be read from the source.
+      var stream = new java.io.FilterInputStream(new ByteArrayInputStream(video)) {
+        @Override public long skip(long n) throws IOException {
+          return read(new byte[(int) Math.min(8192, n)]);
+        }
+        @Override public int read() throws IOException {
+          int value = super.read();
+          if (value >= 0) originBytes.incrementAndGet();
+          return value;
+        }
+        @Override public int read(byte[] bytes, int off, int len) throws IOException {
+          int n = super.read(bytes, off, len);
+          if (n > 0) originBytes.addAndGet(n);
+          return n;
+        }
+      };
+      return new StoredObject(stream, video.length, "video/mp4");
+    });
+    var tickets = mock(VideoPlaybackTickets.class);
+    var trainings = mock(TrainingService.class);
+    when(tickets.verify(14, "ticket")).thenReturn(new VideoPlaybackTickets.Grant(8, VideoPlaybackTickets.Source.COURSE_LEARNING));
+    when(trainings.video(8, 14)).thenReturn(java.util.Map.of("storage_path", key, "content_type", "video/mp4"));
+    var storage = new TrainingVideoStorage(store, directory.toString(), cache);
+    var controller = new VideoPlaybackController(null, null, trainings, null, tickets, storage);
+    var mvc = MockMvcBuilders.standaloneSetup(controller).build();
+    for (int start = 0; start < video.length; start += chunk) {
+      int end = Math.min(start + chunk, video.length);
+      mvc.perform(get("/video-playback/14").param("ticket", "ticket").header("Range", "bytes=" + start + "-"))
+          .andExpect(status().isPartialContent())
+          .andExpect(header().string("Content-Range", "bytes " + start + "-" + (end - 1) + "/" + video.length))
+          .andExpect(content().bytes(java.util.Arrays.copyOfRange(video, start, end)));
+    }
+    assertFalse(Files.exists(path(key)));
+    System.out.printf("Uncached sequential playback: delivered=%d originBytes=%d originOpens=%d%n",
+        video.length, originBytes.get(), reads.get());
+  }
 
   @Test void simultaneousReadersAndRestartShareOneCompleteDownload() throws Exception {
     init(100, 0);
