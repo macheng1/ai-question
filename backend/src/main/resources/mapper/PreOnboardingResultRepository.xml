@@ -5,7 +5,7 @@
     SELECT e.id,e.created_by enterpriseId,e.name,e.phone,e.status,COALESCE(b.batch_code,'') batchCode,COALESCE(x.external_user_id,'') externalUserId
     FROM organization_employee e LEFT JOIN pre_onboarding_batch_item x ON x.employee_id=e.id
     LEFT JOIN pre_onboarding_batch b ON b.id=x.batch_id AND b.enterprise_id=e.created_by
-    WHERE e.id=#{employeeId} AND e.status='PRE_ONBOARDING' ORDER BY x.id DESC LIMIT 1
+    WHERE e.id=#{employeeId} AND e.data_source='THIRD_PARTY' ORDER BY x.id DESC LIMIT 1
   </select>
   <select id="findRequiredExamIds" resultType="java.util.LinkedHashMap">
     SELECT DISTINCT t.assessment_id taskId

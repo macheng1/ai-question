@@ -101,7 +101,7 @@ public class PreOnboardingIntegrationService {
         String result;
         if (employeeId == null) {
           var generated = new GeneratedId();
-          persistence.insertEmployee(ownerId, departmentId, name, phone, "PRE_ONBOARDING", "THIRD_PARTY", generated);
+          persistence.insertEmployee(ownerId, departmentId, name, phone, "ACTIVE", "THIRD_PARTY", generated);
           employeeId = generated.getId();
           if (externalId != null) persistence.insertExternalIdentity(ownerId, source, externalId, employeeId);
           created++;
@@ -110,7 +110,7 @@ public class PreOnboardingIntegrationService {
           var existing = persistence.findEmployeeByPhone(phone);
           if (externalId == null && !existing.isEmpty() && "ACTIVE".equals(String.valueOf(existing.get(0).get("status"))))
             throw new BusinessException(ErrorCode.BAD_REQUEST, "手机号已被在职人员使用");
-          persistence.updateEmployee(employeeId, name, phone, "PRE_ONBOARDING", departmentId);
+          persistence.updateEmployee(employeeId, name, phone, "ACTIVE", departmentId);
           if (externalId != null) {
             try { persistence.insertExternalIdentity(ownerId, source, externalId, employeeId); }
             catch (DuplicateKeyException ignored) { }

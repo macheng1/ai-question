@@ -5,11 +5,11 @@
     SELECT e.id FROM organization_employee e
     JOIN organization_department d ON d.id=e.department_id AND d.created_by=e.created_by
     WHERE e.department_id=#{departmentId} AND e.created_by=#{ownerId}
-      AND e.status IN ('ACTIVE','PRE_ONBOARDING') AND d.status='ACTIVE'
+      AND e.status='ACTIVE' AND d.status='ACTIVE'
     ORDER BY e.id
   </select>
   <select id="findActiveEmployee" resultType="java.util.LinkedHashMap">
-    SELECT e.id,e.name,e.phone,e.department_id,d.name department_name FROM organization_employee e JOIN organization_department d ON d.id=e.department_id AND d.created_by=e.created_by WHERE e.id=#{employeeId} AND e.created_by=#{ownerId} AND e.status IN ('ACTIVE','PRE_ONBOARDING') AND d.status='ACTIVE'
+    SELECT e.id,e.name,e.phone,e.department_id,d.name department_name FROM organization_employee e JOIN organization_department d ON d.id=e.department_id AND d.created_by=e.created_by WHERE e.id=#{employeeId} AND e.created_by=#{ownerId} AND e.status='ACTIVE' AND d.status='ACTIVE'
   </select>
   <!-- Match the Beijing business clock, independent of the database session timezone.
        Recheck after locking as the course may end while waiting for the lock. -->
