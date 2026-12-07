@@ -10,11 +10,14 @@ import java.time.format.DateTimeFormatter;
 import java.util.*;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class PreOnboardingIntegrationService {
+  private static final Logger log = LoggerFactory.getLogger(PreOnboardingIntegrationService.class);
   private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("yyyyMM");
   private final PreOnboardingIntegrationRepository persistence;
   private final RequiredTrainingAssignmentService assignments;
@@ -34,13 +37,34 @@ public class PreOnboardingIntegrationService {
     this.apiKey = apiKey == null ? "" : apiKey.trim();
     this.allowedIps = Arrays.stream(allowedIps == null ? new String[0] : allowedIps.split(","))
         .map(String::trim).filter(s -> !s.isBlank()).collect(java.util.stream.Collectors.toUnmodifiableSet());
+    log.info("待入职人员推送配置加载完成: ownerId={}, apiKeyConfigured={}, apiKeyLength={}, allowedIpsConfigured={}, allowedIpCount={}",
+        ownerId, !this.apiKey.isBlank(), this.apiKey.length(), !this.allowedIps.isEmpty(), this.allowedIps.size());
   }
 
   public void authenticate(String suppliedKey, String remoteIp) {
-    if (apiKey.isBlank() || suppliedKey == null || !java.security.MessageDigest.isEqual(apiKey.getBytes(java.nio.charset.StandardCharsets.UTF_8), suppliedKey.getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+    String supplied = suppliedKey == null ? "" : suppliedKey;
+    boolean matched = !apiKey.isBlank()
+        && java.security.MessageDigest.isEqual(apiKey.getBytes(java.nio.charset.StandardCharsets.UTF_8), supplied.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    if (!matched) {
+      log.warn("待入职人员推送 API Key 校验失败: configured={}, configuredLength={}, suppliedLength={}, configuredDigest={}, suppliedDigest={}, remoteIp={}",
+          !apiKey.isBlank(), apiKey.length(), supplied.length(), digest(apiKey), digest(supplied), remoteIp);
       throw new BusinessException(ErrorCode.UNAUTHORIZED, "API Key 无效");
-    if (!allowedIps.isEmpty() && (remoteIp == null || !allowedIps.contains(remoteIp)))
+    }
+    if (!allowedIps.isEmpty() && (remoteIp == null || !allowedIps.contains(remoteIp))) {
+      log.warn("待入职人员推送来源 IP 不在白名单: remoteIp={}, allowedIpCount={}", remoteIp, allowedIps.size());
       throw new BusinessException(ErrorCode.FORBIDDEN, "来源 IP 不在白名单内");
+    }
+  }
+
+  private static String digest(String value) {
+    try {
+      byte[] hash = java.security.MessageDigest.getInstance("SHA-256").digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+      StringBuilder result = new StringBuilder(8);
+      for (int i = 0; i < 4; i++) result.append(String.format("%02x", hash[i]));
+      return result.toString();
+    } catch (java.security.NoSuchAlgorithmException e) {
+      return "unavailable";
+    }
   }
 
   @Transactional

@@ -119,4 +119,5 @@ integration:
     # 第三方正式结果接收接口地址；正式协议确认前留空，留空时只保存回传任务不发送。
     callback-url: ${PRE_ONBOARDING_CALLBACK_URL:}
     # 回传任务扫描间隔，单位毫秒；默认 60000，即每 60 秒扫描一次。
+    # 回传任务扫描间隔，单位毫秒；默认 60000，即每 60 秒扫描一次。
     callback-interval-ms: ${PRE_ONBOARDING_CALLBACK_INTERVAL_MS:60000}
