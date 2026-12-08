@@ -403,7 +403,7 @@ export function TrainingEditor({ id, copyFrom, initialPaperId }: { id?: string; 
           {error}
         </p>
       ) : (
-        <>
+        <div className="flex min-h-[calc(100dvh-10rem)] flex-col">
           <div className="mb-6 overflow-x-auto">
             <Steps current={step} onChange={goToStep} aria-label="培训创建步骤" className="min-w-[480px]">
               <Steps.Step title="培训信息" />
@@ -411,7 +411,7 @@ export function TrainingEditor({ id, copyFrom, initialPaperId }: { id?: string; 
               <Steps.Step title="满意度评估" />
             </Steps>
           </div>
-          <fieldset disabled={busy} className="min-w-0">
+          <fieldset disabled={busy} className="min-w-0 flex-1">
             <div hidden={step !== 0}>
               <Card bodyStyle={{ padding: 0 }} className="">
                 <div className="flex flex-col gap-6 p-6">
@@ -703,21 +703,21 @@ export function TrainingEditor({ id, copyFrom, initialPaperId }: { id?: string; 
               </div>
             </div>
           </fieldset>
-          <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+          <div className="sticky bottom-0 z-10 mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-white px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
             <span className="text-sm text-slate-500">第 {step + 1} 步，共 3 步</span>
             <Space wrap>
-              {!id && !copyFrom && <Button disabled={busy || !!adding || materialsBusy} onClick={() => void save(false, true)}>保存草稿</Button>}
               {step > 0 && <Button disabled={busy || !!adding} onClick={() => goToStep(step - 1)}>上一步</Button>}
+              {!id && !copyFrom && <Button disabled={busy || !!adding || materialsBusy} onClick={() => void save(false, true)}>保存草稿</Button>}
               {step < 2 ? (
                 <Button theme="solid" disabled={busy || !!adding} onClick={() => goToStep(step + 1)}>下一步</Button>
               ) : (
-                <Button theme="solid" type="warning" loading={busy} disabled={!!adding || busy} onClick={() => void save()}>
+                <Button theme="solid" loading={busy} disabled={!!adding || busy} onClick={() => void save()}>
                   {submitting ? (copyFrom ? "正在保存副本…" : "正在保存培训…") : copyFrom && !training.id ? "确认修改并复制" : "保存培训"}
                 </Button>
               )}
             </Space>
           </div>
-        </>
+        </div>
       )}
       {showUploadDialog && <TrainingVideoUploadDialog rows={uploadRows} saving={submitting} waiting={busy && !submitting}
         copying={!!copyFrom} error={saveError}
