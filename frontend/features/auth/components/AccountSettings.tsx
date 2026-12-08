@@ -1,12 +1,11 @@
 "use client";
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState } from "react";
 import {
   Banner,
   Button,
   Card,
   Descriptions,
   Form,
-  Modal,
   Toast,
   Typography,
 } from "@douyinfe/semi-ui";
@@ -20,14 +19,15 @@ import {
 import { getLearnerProfile } from "../learner-session";
 import { useAuthStore } from "../store";
 
-import type { FormApi } from "@douyinfe/semi-ui/lib/es/form/interface";
+function requireAdminLogin(reason: "account-updated" | "phone-only") {
+  useAuthStore.getState().clearSession();
+  window.location.replace(`/login?reason=${reason}`);
+}
 
 export function AccountSettings({ employee = false }: { employee?: boolean }) {
-  const passwordForm = useRef<FormApi | null>(null);
   const [profile, setProfile] = useState<UserProfile>();
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  const [reloginPhone, setReloginPhone] = useState<string | null>(null);
   useEffect(() => {
     (employee ? getLearnerProfile() : getCurrentUser())
       .then(setProfile)
@@ -59,37 +59,24 @@ export function AccountSettings({ employee = false }: { employee?: boolean }) {
               initValues={profile}
               onSubmit={async (values) => {
                 setSaving(true);
-                const auth = useAuthStore.getState();
                 const currentPhone = String(profile.phone ?? "").trim();
                 const nextPhone = String(values.phone ?? "").trim();
                 let phoneUpdated = false;
-                let updatedPhone = currentPhone;
                 try {
                   if (nextPhone !== currentPhone) {
-                    const changed = await changePhone({ phone: nextPhone });
+                    await changePhone({ phone: nextPhone });
                     phoneUpdated = true;
-                    updatedPhone = changed.phone || nextPhone;
-                    setProfile((prev) => (prev ? { ...prev, phone: updatedPhone } : prev));
-                    if (auth.accessToken)
-                      auth.setSession(changed, auth.accessToken);
                   }
-                  const updated = await updateProfile({
+                  await updateProfile({
                     name: String(values.name).trim(),
                     unitName: String(values.unitName).trim(),
                     address: String(values.address || "").trim(),
                   });
-                  setProfile(updated);
-                  if (auth.accessToken)
-                    auth.setSession(updated, auth.accessToken);
-                  if (phoneUpdated)
-                    setReloginPhone(updatedPhone);
-                  else
-                    Toast.success("资料已保存");
+                  requireAdminLogin("account-updated");
                 } catch (e) {
                   const message = e instanceof Error ? e.message : "保存失败";
                   if (phoneUpdated) {
-                    setProfile((prev) => (prev ? { ...prev, phone: updatedPhone } : prev));
-                    Toast.error(`手机号已更新，资料保存失败：${message}。下次登录请使用新手机号 ${updatedPhone}`);
+                    requireAdminLogin("phone-only");
                   } else {
                     Toast.error(message);
                   }
@@ -126,9 +113,6 @@ export function AccountSettings({ employee = false }: { employee?: boolean }) {
       )}
       {!employee && <Card title="修改密码">
         <Form
-          getFormApi={(api) => {
-            passwordForm.current = api;
-          }}
           onSubmit={async (values) => {
             setSaving(true);
             try {
@@ -137,8 +121,7 @@ export function AccountSettings({ employee = false }: { employee?: boolean }) {
                 newPassword: String(values.newPassword),
                 confirmPassword: String(values.confirmPassword),
               });
-              passwordForm.current?.reset();
-              Toast.success("密码已修改");
+              requireAdminLogin("account-updated");
             } catch (e) {
               Toast.error(e instanceof Error ? e.message : "修改失败");
             } finally {
@@ -171,34 +154,6 @@ export function AccountSettings({ employee = false }: { employee?: boolean }) {
           </Button>
         </Form>
       </Card>}
-      <Modal
-        title="手机号已更新"
-        visible={reloginPhone !== null}
-        maskClosable
-        onCancel={() => setReloginPhone(null)}
-        width="min(440px, calc(100vw - 24px))"
-        footer={
-          <div className="flex justify-end gap-2">
-            <Button
-              onClick={() => {
-                setReloginPhone(null);
-                useAuthStore.getState().clearSession();
-                Toast.success("已退出登录");
-                window.location.href = "/login?redirect=" + encodeURIComponent(window.location.pathname);
-              }}
-            >
-              立即重新登录
-            </Button>
-            <Button theme="solid" onClick={() => setReloginPhone(null)}>
-              继续使用
-            </Button>
-          </div>
-        }
-      >
-        <Typography.Text>
-          手机号已改为 {reloginPhone}，下次登录请使用新手机号。
-        </Typography.Text>
-      </Modal>
     </div>
   );
 }

@@ -17,6 +17,7 @@ import { useAuthStore } from "@/features/auth/store";
 
 function LoginForm() {
   const search = useSearchParams();
+  const reason = search.get("reason");
   const [busy, setBusy] = useState(false);
   return (
     <main className="relative isolate flex min-h-screen items-center justify-center bg-slate-50 px-5 py-8 sm:bg-[#3949a3] sm:py-10">
@@ -42,6 +43,8 @@ function LoginForm() {
           </div>
         </div>
         <Typography.Title heading={5}>企业管理员登录</Typography.Title>
+        {reason === "account-updated" && <p role="status">账号信息已更新，请重新登录。</p>}
+        {reason === "phone-only" && <p role="status">手机号已更新，其他资料保存失败。请用新手机号登录后重新保存。</p>}
         <Form
           className={styles.form}
           onSubmit={async (values) => {
