@@ -10,12 +10,12 @@
     INSERT INTO learning_clock(employee_id) VALUES(#{employeeId}) ON DUPLICATE KEY UPDATE employee_id=employee_id
   </insert>
   <select id="lockClock" resultType="java.util.LinkedHashMap">
-    SELECT video_key,video_carry_seconds,GREATEST(0,TIMESTAMPDIFF(MICROSECOND,credited_at,CURRENT_TIMESTAMP(3))/1000000.0) elapsed FROM learning_clock WHERE employee_id=#{employeeId} FOR UPDATE
+    SELECT CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000 AS SIGNED) observed_at_ms,video_key,video_carry_seconds,GREATEST(0,TIMESTAMPDIFF(MICROSECOND,credited_at,CURRENT_TIMESTAMP(3))/1000000.0) elapsed FROM learning_clock WHERE employee_id=#{employeeId} FOR UPDATE
   </select>
   <update id="touchClock">
     UPDATE learning_clock SET credited_at=CURRENT_TIMESTAMP(3),video_key=NULL,video_carry_seconds=0 WHERE employee_id=#{employeeId}
   </update>
   <update id="updateVideoClock">
-    UPDATE learning_clock SET credited_at=CURRENT_TIMESTAMP(3),video_key=#{videoKey},video_carry_seconds=#{carrySeconds} WHERE employee_id=#{employeeId}
+    UPDATE learning_clock SET credited_at=FROM_UNIXTIME(#{observedAtMs} / 1000.0),video_key=#{videoKey},video_carry_seconds=#{carrySeconds} WHERE employee_id=#{employeeId}
   </update>
 </mapper>

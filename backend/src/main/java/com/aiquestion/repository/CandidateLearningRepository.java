@@ -24,6 +24,5 @@ public interface CandidateLearningRepository {
   List<Map<String, Object>> lockVideoProgress(@Param("sessionId") Long sessionId, @Param("videoId") Long videoId);
   List<Double> findVideoDuration(@Param("videoId") long videoId);
   int saveVideoDuration(@Param("videoId") long videoId, @Param("duration") double duration);
-  int updateValidationBalance(@Param("sessionId") long sessionId, @Param("videoId") long videoId, @Param("balance") double balance);
-  int updateVideoProgress(@Param("positionSeconds") double positionSeconds, @Param("completed") boolean completed, @Param("studiedSeconds") double studiedSeconds, @Param("playPosition") double playPosition, @Param("requestId") String requestId, @Param("markCompleted") boolean markCompleted, @Param("sessionId") Long sessionId, @Param("videoId") Long videoId);
+  int updateVideoProgress(@Param("positionSeconds") double positionSeconds, @Param("completed") boolean completed, @Param("studiedSeconds") double studiedSeconds, @Param("playPosition") double playPosition, @Param("requestId") String requestId, @Param("markCompleted") boolean markCompleted, @Param("sessionId") Long sessionId, @Param("videoId") Long videoId, @Param("balance") double balance, @Param("observedAtMs") long observedAtMs);
 }

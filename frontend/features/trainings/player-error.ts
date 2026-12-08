@@ -5,8 +5,16 @@ async function sendPlayerDiagnostic(src: string, media: HTMLVideoElement, code: 
   const url = new URL(src, window.location.href);
   const ticket = url.searchParams.get("ticket");
   if (!ticket) return;
+  const ranges = media.buffered;
+  let bufferedAheadSeconds = 0;
+  for (let i = 0; ranges && i < ranges.length; i++) {
+    if (ranges.start(i) <= media.currentTime && media.currentTime < ranges.end(i)) {
+      bufferedAheadSeconds = Math.round((ranges.end(i) - media.currentTime) * 100) / 100;
+      break;
+    }
+  }
   const body = JSON.stringify({
-    ticket, code, detail,
+    ticket, code, detail, bufferedAheadSeconds, paused: media.paused,
     position: Number.isFinite(media.currentTime) ? media.currentTime : 0,
     readyState: media.readyState, networkState: media.networkState,
     online: navigator.onLine, occurredAt: Date.now(),
@@ -29,4 +37,15 @@ export async function reportPlayerError(src: string, media: HTMLVideoElement) {
 
 export async function reportPlayerStall(src: string, media: HTMLVideoElement) {
   await sendPlayerDiagnostic(src, media, 0, "PLAYBACK_STALLED");
+}
+
+type PlaybackEvent = "PLAY_REQUESTED" | "PLAYING" | "PROGRESS_SAVE_BLOCKED" | "PLAY_REJECTED" | "RESYNC_FAILED";
+
+export function createPlaybackReporter(src: string, media: HTMLVideoElement) {
+  const reported = new Set<PlaybackEvent>();
+  return (event: PlaybackEvent) => {
+    if (reported.has(event)) return;
+    reported.add(event);
+    void sendPlayerDiagnostic(src, media, 0, event).catch(() => {});
+  };
 }

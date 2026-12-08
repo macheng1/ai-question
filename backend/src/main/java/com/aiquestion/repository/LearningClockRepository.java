@@ -11,6 +11,6 @@ public interface LearningClockRepository {
   List<Long> findSessionEmployeeId(@Param("sessionId") Long sessionId);
   int initializeClock(@Param("employeeId") long employeeId);
   List<Map<String, Object>> lockClock(@Param("employeeId") long employeeId);
-  int updateVideoClock(@Param("employeeId") long employeeId, @Param("videoKey") String videoKey, @Param("carrySeconds") double carrySeconds);
+  int updateVideoClock(@Param("employeeId") long employeeId, @Param("videoKey") String videoKey, @Param("carrySeconds") double carrySeconds, @Param("observedAtMs") long observedAtMs);
   int touchClock(@Param("employeeId") long employeeId);
 }

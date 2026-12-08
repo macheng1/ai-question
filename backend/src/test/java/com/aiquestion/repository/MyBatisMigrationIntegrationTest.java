@@ -915,6 +915,23 @@ class MyBatisMigrationIntegrationTest {
     assertThrows(BusinessException.class, () -> learning.requireComplete(exam, "测试学员", phone));
   }
 
+  @Test void videoSavesUseOneClockInstantAcrossTwentyFiveMinutesOfProgress() throws Exception {
+    long training = createTraining(null, false);
+    long video = insert("INSERT INTO training_video(training_id,title,storage_path,content_type) VALUES(?,'计时视频','private.mp4','video/mp4')", training);
+    String token = learning.learning(-training, "测试学员", phone).get("token").toString();
+    learning.progress(-training, video, token, 0, 1600, false, "start");
+    for (int seconds = 2; seconds <= 1500; seconds += 2) {
+      ageVideoClock(video, 2);
+      learning.progress(-training, video, token, seconds, 1600, false, "progress-" + seconds);
+      assertEquals(0L, jdbc.queryForObject("""
+          SELECT TIMESTAMPDIFF(MICROSECOND,c.credited_at,p.updated_at)
+          FROM candidate_video_progress p JOIN learning_clock c ON c.employee_id=?
+          WHERE p.video_id=?
+          """, Long.class, employee, video));
+    }
+    assertEquals(1500, videoSeconds(video), 0.01);
+  }
+
   @Test void videoRetryReturnsAcknowledgementWithoutChangingSavedTime() throws Exception {
     long training=createTraining(null,false);
     long video=insert("INSERT INTO training_video(training_id,title,storage_path,content_type) VALUES(?,'重试视频','private.mp4','video/mp4')",training);

@@ -16,6 +16,7 @@ class LearningClockTest {
     row.put("video_key", videoKey);
     row.put("video_carry_seconds", carry);
     row.put("elapsed", clockElapsed);
+    row.put("observed_at_ms", 25000L);
     when(repository.lockClock(3L)).thenReturn(List.of(row));
     return repository;
   }
@@ -26,7 +27,7 @@ class LearningClockTest {
     var repository = repository("2:1", 0, 1.5);
     var clock = new LearningClock(repository);
     assertEquals(1.5, clock.creditVideo(2L, 1L, 4, 1.5), 0.001);
-    verify(repository).updateVideoClock(3L, "2:1", 0);
+    verify(repository).updateVideoClock(3L, "2:1", 0, 25000L);
   }
 
   @Test void seekNeverEarnsMoreThanServerTime() {
@@ -40,14 +41,14 @@ class LearningClockTest {
     var clock = new LearningClock(repository);
     // Another video's carry is not usable and the employee clock caps the window.
     assertEquals(0.5, clock.creditVideo(2L, 1L, 2, 10), 0.001);
-    verify(repository).updateVideoClock(3L, "2:1", 0);
+    verify(repository).updateVideoClock(3L, "2:1", 0, 25000L);
   }
 
   @Test void sameVideoCarryCoversDelayAndKeepsRemainder() {
     var repository = repository("2:1", 3, 1);
     var clock = new LearningClock(repository);
     assertEquals(2, clock.creditVideo(2L, 1L, 2, 1), 0.001);
-    verify(repository).updateVideoClock(3L, "2:1", 2);
+    verify(repository).updateVideoClock(3L, "2:1", 2, 25000L);
   }
 
   @Test void zeroProgressResetsCarryWithoutCredit() {
@@ -55,7 +56,7 @@ class LearningClockTest {
     var clock = new LearningClock(repository);
     assertEquals(0, clock.creditVideo(2L, 1L, 0, 600), 0.001);
     assertEquals(0, clock.creditVideo(2L, 1L, Double.NaN, 600), 0.001);
-    verify(repository, times(2)).updateVideoClock(3L, "2:1", 0);
+    verify(repository, times(2)).updateVideoClock(3L, "2:1", 0, 25000L);
   }
   @Test void validationUsesOnlyTheActiveVideoAndRequiresInitialization() {
     var clock=new LearningClock(repository("2:9",120,600));

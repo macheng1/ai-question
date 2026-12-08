@@ -12,7 +12,7 @@ import { flushActiveProgress, registerProgressSaver } from "../progress-navigati
 import { createVideoProgressTracker, retryVideoSave } from "../video-progress";
 import { createProgressQueue } from "../progress-queue";
 import { saveLearningProgress, nextProgressRequestId } from "../progress-transport";
-import { reportPlayerError, reportPlayerStall } from "../player-error";
+import { createPlaybackReporter, reportPlayerError, reportPlayerStall } from "../player-error";
 import { videoPlaybackUrl } from "../video-playback";
 import { apiClient } from "@/lib/api/client";
 
@@ -128,6 +128,7 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
   useEffect(() => {
     const element = player.current;
     if (!element || !src || !video) return;
+    const report = createPlaybackReporter(src, element);
     let alive = true, reported = false, stallReported = false, stallNotified = false, stalledAt = -1;
     let stallTimer: ReturnType<typeof setTimeout> | null = null;
     const mediaFailure = () => {
@@ -184,7 +185,7 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
         if (stallTimer !== null && Math.abs(element.currentTime - stalledAt) >= 0.5) { clearStallWatch(); clearStallBadge(); }
         if (autoStallReloads.current > 0 && element.currentTime - resumedAt > 1) autoStallReloads.current = 0;
       };
-      const reviewListeners = { loadedmetadata: restorePosition, error: failed, stalled: onStalled, waiting: onWaiting, playing: onResume, canplay: onCanPlay, pause: onPause, ended: onResume, timeupdate: onTimeUpdate };
+      const reviewListeners = { play: () => report("PLAY_REQUESTED"), loadedmetadata: restorePosition, error: failed, stalled: onStalled, waiting: onWaiting, playing: () => { report("PLAYING"); onResume(); }, canplay: onCanPlay, pause: onPause, ended: onResume, timeupdate: onTimeUpdate };
       for (const [event, listener] of Object.entries(reviewListeners)) element.addEventListener(event, listener);
       if (element.readyState >= 1) restorePosition();
       if (element.error) failed();
@@ -235,6 +236,7 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
         try { await queue.flush(); if (alive) { blocked = false; setSaveError(""); } }
         catch (e) {
           if (alive) {
+            report("PROGRESS_SAVE_BLOCKED");
             blocked = true; element.pause();
             setSaveError(`${e instanceof Error ? e.message : "进度保存失败"}。已暂停，可重试保存或重新同步进度。`);
           }
@@ -262,7 +264,10 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
         resumeAfterReload.current = resumeEpoch;
         setLearningToken(fresh.token); setSaveError(""); setRetry(n => n + 1);
       } catch (e) {
-        if (alive) setSaveError(e instanceof Error ? e.message : "同步失败，请重试");
+        if (alive) {
+          report("RESYNC_FAILED");
+          setSaveError(e instanceof Error ? e.message : "同步失败，请重试");
+        }
       } finally { synchronizing = false; if (alive) setRecovering(false); }
     };
     const unregister = registerProgressSaver(async () => { element.pause(); await persist(element.ended); });
@@ -276,7 +281,7 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
         if (resume !== backgroundEpoch.current || !alive || blocked || synchronizing || leavingRef.current || document.visibilityState === "hidden") return;
         synchronizedPlay = true;
         try { await element.play(); }
-        catch { if (alive) setNotice("视频已重新加载，请点击继续播放。"); }
+        catch { if (alive) { report("PLAY_REJECTED"); setNotice("视频已重新加载，请点击继续播放。"); } }
       }).catch(() => {});
     };
     const seek = () => {
@@ -318,6 +323,7 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
       if (!blocked && !synchronizing) void persist(element.ended).catch(() => {});
     };
     const play = () => {
+      report("PLAY_REQUESTED");
       if (synchronizing || leavingRef.current) { element.pause(); return; }
       if (synchronizedPlay) { synchronizedPlay = false; setNotice(""); return; }
       if (playbackSync) { element.pause(); return; }
@@ -342,7 +348,10 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
           playbackSync = false; synchronizedPlay = true;
           try { await element.play(); }
           catch {
-            if (alive && !leavingRef.current && synchronizedPlay) setNotice("进度已同步，请点击继续播放。");
+            if (alive && !leavingRef.current && synchronizedPlay) {
+              report("PLAY_REJECTED");
+              setNotice("进度已同步，请点击继续播放。");
+            }
           }
         } catch {
           if (retryingBlockedSave && alive && !leavingRef.current && !synchronizing) {
@@ -352,7 +361,7 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
         finally { playbackSync = false; }
       })();
     };
-    const playing = () => { clearStallWatch(); clearStallBadge(); if (!element.error) setError(""); if (!playbackSync && !element.paused) tracker.start(element.currentTime, performance.now()); };
+    const playing = () => { report("PLAYING"); clearStallWatch(); clearStallBadge(); if (!element.error) setError(""); if (!playbackSync && !element.paused) tracker.start(element.currentTime, performance.now()); };
     const waiting = () => { tracker.stop(element.currentTime, performance.now()); watchStall(false); };
     // A stalled download can still play buffered frames. Only waiting stops the playback clock.
     const stalled = () => watchStall(true);

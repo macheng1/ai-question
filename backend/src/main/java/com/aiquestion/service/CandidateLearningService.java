@@ -134,14 +134,13 @@ public class CandidateLearningService {
             // A late completion acknowledgement can arrive after the next video starts.
             // Only an actual replay should reset the shared clock and discard unused carry.
             if (!completed) {
-                learningClock.creditVideo(sessionId, video, 0,
-                        ((Number) saved.get("recent_elapsed")).doubleValue());
+                learningClock.creditVideo(sessionId, video, 0, 0);
             }
             return Map.of("positionSeconds", previous, "completed", true);
         }
         boolean done = completed;
         double next = Math.max(previous, position);
-        double elapsed = ((Number) saved.get("recent_elapsed")).doubleValue();
+        long updatedAtMs = ((Number) saved.get("updated_at_ms")).longValue();
         double watched = saved.get("studied_seconds") instanceof Number n ? n.doubleValue() : 0;
         // A late request from an unfinished video must not reset the latest timing anchor.
         if (position < previous)
@@ -151,10 +150,10 @@ public class CandidateLearningService {
         double anchor = Math.max(previous, lastPlay);
         double requested = Math.max(0, position - anchor);
         Double savedBalance = saved.get("validation_balance") instanceof Number n ? n.doubleValue() : null;
-        var accounting = learningClock.recordVideoProgress(sessionId, video, requested, elapsed, savedBalance);
+        var accounting = learningClock.recordVideoProgress(sessionId, video, requested, updatedAtMs, savedBalance);
         watched += accounting.credited();
-        persistence.updateVideoProgress(next, done, watched, next, requestId, done, sessionId, video);
-        persistence.updateValidationBalance(sessionId, video, accounting.balance());
+        persistence.updateVideoProgress(next, done, watched, next, requestId, done, sessionId, video,
+                accounting.balance(), accounting.observedAtMs());
         return Map.of("positionSeconds", next, "completed", done);
     }
 

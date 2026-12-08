@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { reportPlayerError, reportPlayerStall } from "../features/trainings/player-error.ts";
+import { createPlaybackReporter, reportPlayerError, reportPlayerStall } from "../features/trainings/player-error.ts";
 
 test("offline error is sent on reconnect with original position and no raw diagnostic URL", async t => {
   const win = new EventTarget();
@@ -43,4 +43,19 @@ test("persistent stall reports PLAYBACK_STALLED with code 0 even when media.erro
   assert.equal(body.code, 0);
   assert.equal(body.detail, "PLAYBACK_STALLED");
   assert.equal(body.position, 453.13);
+});
+
+test("playback diagnostics deduplicate by event and measure only contiguous buffer", async t => {
+  const original = globalThis.window;
+  globalThis.window = { location: new URL("https://example.test") };
+  t.after(() => { globalThis.window = original; });
+  const send = t.mock.method(globalThis, "fetch", async () => new Response());
+  const media = { currentTime: 12, buffered: { length: 2, start: i => [0, 20][i], end: i => [15, 40][i] } };
+  const report = createPlaybackReporter("/video-playback/1?ticket=test", media);
+  report("PROGRESS_SAVE_BLOCKED");
+  report("PROGRESS_SAVE_BLOCKED");
+  assert.equal(send.mock.callCount(), 1);
+  const body = JSON.parse(send.mock.calls[0].arguments[1].body);
+  assert.equal(body.bufferedAheadSeconds, 3);
+  assert.equal(body.detail, "PROGRESS_SAVE_BLOCKED");
 });

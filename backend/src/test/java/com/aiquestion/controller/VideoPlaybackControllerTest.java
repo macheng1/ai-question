@@ -38,7 +38,7 @@ class VideoPlaybackControllerTest {
 
     @Test void mediaErrorsAreSearchableByTenantAndPlaybackReference() {
         var report = new VideoPlaybackController.PlayerError("opaque-value", 2, "ERR_CONNECTION_RESET",
-                244.72, 2, 2, true, 1796616000000L);
+                244.72, 2, 2, true, 1796616000000L, null, null);
         var logs = new BackendLogService(100, 30);
         logs.attach();
         BackendLogContext.begin("/video-playback/7/errors");
@@ -97,7 +97,7 @@ class VideoPlaybackControllerTest {
 
     @Test void persistentStallReportLogsStalledReason() {
         var report = new VideoPlaybackController.PlayerError("opaque-stall", 0, "PLAYBACK_STALLED",
-                453.13, 2, 2, true, 1796616000000L);
+                453.13, 2, 2, true, 1796616000000L, 3.2, false);
         var logs = new BackendLogService(100, 30);
         logs.attach();
         BackendLogContext.begin("/video-playback/7/errors");
@@ -107,6 +107,7 @@ class VideoPlaybackControllerTest {
             assertEquals(204, controller.playerError(7, report).getStatusCode().value());
             var rows = logs.read(9, 0, "WARN", "player_error", null, 10).entries();
             assertEquals(1, rows.size());
+            assertTrue(rows.get(0).message().contains("bufferedAheadSeconds=3.2 paused=false"));
             assertTrue(rows.get(0).message().contains("reason=stalled code=0 detail=PLAYBACK_STALLED position=453.13"));
         } finally {
             BackendLogContext.clear();

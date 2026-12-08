@@ -72,13 +72,14 @@ public class VideoPlaybackController {
     }
 
     public record PlayerError(String ticket, int code, String detail, double position, int readyState,
-                              int networkState, boolean online, long occurredAt) {}
+                              int networkState, boolean online, long occurredAt, Double bufferedAheadSeconds, Boolean paused) {}
 
     @PostMapping("/video-playback/{video}/errors")
     public ResponseEntity<Void> playerError(@PathVariable long video, @RequestBody PlayerError error) {
         if (error.ticket() == null || error.ticket().length() > 4096 || error.code() < 0 || error.code() > 4
                 || !Double.isFinite(error.position()) || error.position() < 0
                 || error.readyState() < 0 || error.readyState() > 4 || error.networkState() < 0 || error.networkState() > 3
+                || (error.bufferedAheadSeconds() != null && (!Double.isFinite(error.bufferedAheadSeconds()) || error.bufferedAheadSeconds() < 0))
                 || error.occurredAt() <= 0 || (error.detail() != null && !error.detail().matches("[A-Z_]{1,48}"))) {
             throw new BusinessException(ErrorCode.BAD_REQUEST);
         }
@@ -93,9 +94,15 @@ public class VideoPlaybackController {
                 case 4 -> "source_not_supported";
                 default -> "PLAYBACK_STALLED".equals(error.detail()) ? "stalled" : "unknown";
             };
-            log.warn("video event=player_error training={} video={} source={} playbackRef={} reason={} code={} detail={} position={} readyState={} networkState={} online={} clientTimeMs={}",
-                    grant.training(), video, grant.source(), VideoLog.id(error.ticket()), reason, error.code(),
-                    error.detail(), error.position(), error.readyState(), error.networkState(), error.online(), error.occurredAt());
+            boolean lifecycle = error.code() == 0 && error.detail() != null && switch (error.detail()) {
+                case "PLAY_REQUESTED", "PLAYING", "PROGRESS_SAVE_BLOCKED", "PLAY_REJECTED", "RESYNC_FAILED" -> true;
+                default -> false;
+            };
+            var entry = lifecycle && ("PLAYING".equals(error.detail()) || "PLAY_REQUESTED".equals(error.detail()))
+                    ? log.atInfo() : log.atWarn();
+            entry.log("video event={} training={} video={} source={} playbackRef={} reason={} code={} detail={} position={} readyState={} networkState={} online={} clientTimeMs={} bufferedAheadSeconds={} paused={}",
+                    lifecycle ? "player_state" : "player_error", grant.training(), video, grant.source(), VideoLog.id(error.ticket()), lifecycle ? error.detail() : reason, error.code(),
+                    error.detail(), error.position(), error.readyState(), error.networkState(), error.online(), error.occurredAt(), error.bufferedAheadSeconds(), error.paused());
         }
         return ResponseEntity.noContent().build();
     }
