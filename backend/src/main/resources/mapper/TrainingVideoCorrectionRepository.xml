@@ -14,6 +14,23 @@
     JOIN training_audience a ON a.training_id=t.id AND a.employee_id=p.employee_id
     WHERE t.id=#{id}
   </select>
+  <select id="supplementalVideos" resultType="java.util.LinkedHashMap">
+    SELECT v.id, v.title, v.storage_path, v.verified_duration_seconds
+    FROM training_correction c JOIN training_video v
+      ON v.training_id=c.training_id AND v.id=CAST(c.result_json->>'$.videoId' AS UNSIGNED)
+    WHERE c.training_id=#{id} AND c.owner_id=#{owner} AND c.kind='VIDEO' AND c.applied_at IS NOT NULL
+    ORDER BY v.id DESC
+  </select>
+  <select id="progress" resultType="com.aiquestion.repository.TrainingVideoCorrectionRepository$Progress">
+    SELECT session_id, COALESCE(studied_seconds,0) seconds FROM candidate_video_progress WHERE video_id=#{video} FOR UPDATE
+  </select>
+  <insert id="credit">
+    INSERT INTO candidate_video_progress(session_id,video_id,position_seconds,baseline_position,studied_seconds,completed,completed_at)
+    VALUES(#{session},#{video},#{seconds},#{seconds},#{seconds},TRUE,CURRENT_TIMESTAMP(3))
+    ON DUPLICATE KEY UPDATE studied_seconds=GREATEST(COALESCE(studied_seconds,0),#{seconds}),
+      position_seconds=GREATEST(position_seconds,#{seconds}), baseline_position=GREATEST(baseline_position,#{seconds}),
+      completed=TRUE, completed_at=COALESCE(completed_at,CURRENT_TIMESTAMP(3))
+  </insert>
   <select id="nextOrder" resultType="int">
     SELECT COALESCE(MAX(sort_order),0)+1 FROM training_video WHERE training_id=#{id}
   </select>

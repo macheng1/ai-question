@@ -1332,6 +1332,26 @@ class MyBatisMigrationIntegrationTest {
     learning.learning(-training,late,"新学员",extraPhone);
     jdbc.update("UPDATE candidate_video_progress p JOIN candidate_learning_session s ON s.id=p.session_id SET p.completed=TRUE WHERE p.video_id=? AND s.employee_id=?", original,late);
     assertThrows(BusinessException.class, () -> learning.requireComplete(-training,late));
+
+    // A later maintenance operation credits just this video's missing seconds for completed learners.
+    jdbc.update("UPDATE training_video SET verified_duration_seconds=60 WHERE id=?",video);
+    var credit = Map.of("kind","VIDEO_HOURS","reason","补录历史学时","videoId",video,
+        "version",jdbc.queryForObject("SELECT version FROM training WHERE id=?",Integer.class,training));
+    var initial = request(post(path+"/preview").header("Authorization",authorization),credit);
+    assertEquals(1,initial.at("/impact/credits").size());
+    assertEquals(employee,initial.at("/impact/credits/0/employeeId").asLong());
+    assertEquals(60,initial.at("/impact/credits/0/added").asDouble());
+    jdbc.update("UPDATE candidate_video_progress p JOIN candidate_learning_session s ON s.id=p.session_id SET p.studied_seconds=15 WHERE s.employee_id=? AND p.video_id=?",employee,video);
+    mvc.perform(post(path+"/"+initial.path("id").asText()+"/execute").header("Authorization",authorization)).andExpect(status().isBadRequest());
+    var next = request(post(path+"/preview").header("Authorization",authorization),credit);
+    assertEquals(45,next.at("/impact/credits/0/added").asDouble());
+    String execute = path+"/"+next.path("id").asText()+"/execute";
+    var receipt = request(post(execute).header("Authorization",authorization),Map.of());
+    assertEquals(receipt,request(post(execute).header("Authorization",authorization),Map.of()));
+    assertEquals(60,jdbc.queryForObject("SELECT SUM(studied_seconds) FROM candidate_video_progress WHERE video_id=?",Double.class,video));
+    assertTrue(trainingLogs.completedParticipants(training,owner).contains(employee));
+    assertThrows(BusinessException.class, () -> learning.requireComplete(-training,late));
+
   }
 
   @Test void learnerWhoFinishedMaterialsButNeverStartedExamMustWatchSupplement() throws Exception {
@@ -1373,6 +1393,32 @@ class MyBatisMigrationIntegrationTest {
     assertTrue(((List<Map<String,Object>>)session.get("videos")).stream().anyMatch(v -> ((Number)v.get("id")).longValue()==video && RepositoryRows.booleanValue(v,"optional")));
     learning.requireComplete(exam,employee);
     assertEquals(started.get("attemptId"),publicExams.start(exam,employee,new com.aiquestion.controller.PublicExamController.CandidateCommand("测试学员",phone)).data().get("attemptId"));
+  }
+
+  @Test void supplementalVideoHoursRequireOverallCompletionInTheSameTraining() throws Exception {
+    long exam = createExam(), training = createTraining(exam,false);
+    learning.learning(exam,employee,"测试学员",phone);
+    var attempt = publicExams.start(exam,employee,new com.aiquestion.controller.PublicExamController.CandidateCommand("测试学员",phone)).data();
+    long attemptId = ((Number)attempt.get("attemptId")).longValue();
+    String upload = UUID.randomUUID().toString();
+    preparedRepo.reserve(new PreparedVideoRepository.Ticket(upload,owner,"补传.mp4",50,"eds:training-videos/"+upload+".mp4","READY",System.currentTimeMillis()+60000));
+    String path = "/management/maintenance/trainings/"+training+"/corrections";
+    int version = jdbc.queryForObject("SELECT version FROM training WHERE id=?",Integer.class,training);
+    var ticket = request(post(path+"/preview").header("Authorization",authorization),
+        Map.of("kind","VIDEO","reason","补传","uploadId",upload,"version",version));
+    long video = request(post(path+"/"+ticket.path("id").asText()+"/execute").header("Authorization",authorization),Map.of()).path("videoId").asLong();
+    jdbc.update("UPDATE training_video SET verified_duration_seconds=90.5 WHERE id=?",video);
+    var credit = Map.of("kind","VIDEO_HOURS","reason","补记学时","videoId",video,"version",version+1);
+    assertEquals(0,request(post(path+"/preview").header("Authorization",authorization),credit).at("/impact/credits").size());
+    jdbc.update("UPDATE assessment_attempt SET status='SUBMITTED',passed=1,score=100,submitted_at=NOW(3) WHERE id=?",attemptId);
+    var preview = request(post(path+"/preview").header("Authorization",authorization),credit);
+    assertEquals(90.5,preview.at("/impact/credits/0/added").asDouble());
+    request(post(path+"/"+preview.path("id").asText()+"/execute").header("Authorization",authorization),Map.of());
+    assertEquals(90.5,jdbc.queryForObject("SELECT studied_seconds FROM candidate_video_progress WHERE video_id=?",Double.class,video));
+    var repeat = request(post(path+"/preview").header("Authorization",authorization),
+        Map.of("kind","VIDEO_HOURS","reason","复核","videoId",video,"version",version+2));
+    assertEquals(0.0,repeat.at("/impact/credits/0/added").asDouble());
+    assertEquals(100,jdbc.queryForObject("SELECT score FROM assessment_attempt WHERE id=?",Integer.class,attemptId));
   }
 
   @Test void supplementalVideoWaitsForUncommittedCompletion() throws Exception {

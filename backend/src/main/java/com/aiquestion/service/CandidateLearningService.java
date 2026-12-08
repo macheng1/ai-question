@@ -158,7 +158,7 @@ public class CandidateLearningService {
         return Map.of("positionSeconds", next, "completed", done);
     }
 
-    private double resolveVerifiedDuration(long video, Map<String, Object> row) {
+    double resolveVerifiedDuration(long video, Map<String, Object> row) {
         if (row.get("verified_duration_seconds") instanceof Number stored) {
             return stored.doubleValue();
         }

@@ -13,9 +13,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class TrainingCorrectionService {
-    public enum Kind { SCOPE, VIDEO, TIME }
+    public enum Kind { SCOPE, VIDEO, VIDEO_HOURS, TIME }
     public record Change(Kind kind, String reason, Integer version, TrainingAudienceService.Scope scope,
-                         LocalDateTime startAt, LocalDateTime endAt, boolean syncExam, String uploadId) {}
+                         LocalDateTime startAt, LocalDateTime endAt, boolean syncExam, String uploadId, Long videoId) {}
     public record Preview(String id, long expiresAt, Object impact) {}
 
     private final TrainingCorrectionRepository operations;
@@ -69,6 +69,7 @@ public class TrainingCorrectionService {
             throw bad("影响范围已变化，请重新预览");
         Object result = switch (change.kind()) {
             case SCOPE -> scopes.apply(training, owner, change.scope());
+            case VIDEO_HOURS -> videos.creditHours(training, owner, change.videoId(), true);
             case VIDEO -> videos.apply(training, owner, change.uploadId());
             case TIME -> times.apply(training, owner, change.startAt(), change.endAt(), change.syncExam());
         };
@@ -112,6 +113,7 @@ public class TrainingCorrectionService {
                 yield Map.of("counts", counts, "before", audience.get(training, owner), "after", change.scope());
             }
             case TIME -> times.preview(training, owner, change.startAt(), change.endAt(), change.syncExam());
+            case VIDEO_HOURS -> videos.creditHours(training, owner, change.videoId(), false);
             case VIDEO -> videos.preview(training, owner, change.uploadId());
         };
     }

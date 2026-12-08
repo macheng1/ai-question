@@ -264,18 +264,29 @@ public class DashboardService {
         Instant.now().toString());
   }
 
-  private Map<String, Object> decorate(Map<String, Object> source, LocalDateTime now) {
-    var row = new LinkedHashMap<String, Object>(source);
-    String learning =
+  static boolean overallComplete(Map<String,Object> row, String learning) {
+    return "COMPLETED".equals(learning) && (row.get("assessmentId") == null || passedExam(row));
+  }
+
+  private static boolean passedExam(Map<String,Object> row) {
+    return "SUBMITTED".equals(row.get("attemptStatus")) && flag(row.get("passed"));
+  }
+
+  static String learningStatus(Map<String,Object> row) {
+    return
         LearnerTaskStatus.learning(
             row.get("sessionId") != null,
             (long) number(row, "totalUnits"),
             (long) number(row, "completedUnits"),
             row.get("confirmedAt") != null);
-    boolean learned = "COMPLETED".equals(learning),
-        passed = "SUBMITTED".equals(row.get("attemptStatus")) && flag(row.get("passed"));
+  }
+
+  private Map<String, Object> decorate(Map<String, Object> source, LocalDateTime now) {
+    var row = new LinkedHashMap<String, Object>(source);
+    String learning = learningStatus(row);
+    boolean learned = "COMPLETED".equals(learning), passed = passedExam(row);
     boolean pendingReview = "PENDING_REVIEW".equals(row.get("attemptStatus"));
-    boolean complete = learned && (row.get("assessmentId") == null || passed);
+    boolean complete = overallComplete(row, learning);
     var reasons =
         TrainingReminderRules.reasons(
             date(row.get("trainingEnd")),
