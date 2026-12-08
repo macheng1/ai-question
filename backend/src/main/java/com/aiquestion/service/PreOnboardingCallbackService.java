@@ -31,14 +31,19 @@ public class PreOnboardingCallbackService {
       @Value("${integration.pre-onboarding.laixin-operator:}") String operator,
       @Value("${integration.pre-onboarding.laixin-print-cost:false}") boolean printCost,
       @Value("${integration.pre-onboarding.laixin-enabled:false}") boolean enabled,
-      @Value("${integration.pre-onboarding.callback-interval-ms:60000}") long callbackIntervalMs) {
+      @Value("${integration.pre-onboarding.callback-interval-ms:60000}") long callbackIntervalMs,
+      @Value("${integration.pre-onboarding.http-connect-timeout-ms:60000}") long connectTimeoutMs,
+      @Value("${integration.pre-onboarding.http-read-timeout-ms:60000}") long readTimeoutMs) {
     this.enabled = enabled;
     this.persistence = persistence;
     this.tokenService = tokenService;
     this.endpoint = endpoint == null ? "" : endpoint.trim();
     this.operator = operator == null ? "" : operator.trim();
     this.printCost = printCost;
-    this.client = RestClient.builder().build();
+    var requestFactory = new org.springframework.http.client.SimpleClientHttpRequestFactory();
+    requestFactory.setConnectTimeout(java.time.Duration.ofMillis(connectTimeoutMs));
+    requestFactory.setReadTimeout(java.time.Duration.ofMillis(readTimeoutMs));
+    this.client = RestClient.builder().requestFactory(requestFactory).build();
     log.info("镭芯培训状态回传配置加载完成: enabled={}, callbackUrlConfigured={}, callbackUrlHost={}, operatorConfigured={}, printCost={}, callbackIntervalMs={}",
         enabled, !this.endpoint.isBlank(), callbackHost(this.endpoint), !this.operator.isBlank(), printCost, callbackIntervalMs);
   }
@@ -63,26 +68,28 @@ public class PreOnboardingCallbackService {
     long id = ((Number) task.get("id")).longValue();
     int retries = ((Number) task.getOrDefault("retryCount", 0)).intValue();
     String requestId = String.valueOf(task.get("requestId"));
+    String claimToken = java.util.UUID.randomUUID().toString();
+    if (persistence.claimCallback(id, requestId, claimToken) != 1) return;
     log.info("hr.callback sending taskId={} requestId={} batch={} employeeId={} attempt={}", id, requestId, task.get("batchCode"), task.get("employeeId"), retries + 1);
     try {
       send(task, false);
-      markSent(id, requestId);
+      markSent(id, requestId, claimToken);
     } catch (LaixinUnauthorizedException e) {
       log.warn("hr.callback refresh_token taskId={} requestId={} http={}", id, requestId, e.status);
       tokenService.invalidate();
       try {
         send(task, true);
-        markSent(id, requestId);
+        markSent(id, requestId, claimToken);
       } catch (Exception retryError) {
-        retry(id, requestId, retries, retryError);
+        retry(id, requestId, claimToken, retries, retryError);
       }
     } catch (Exception e) {
-      retry(id, requestId, retries, e);
+      retry(id, requestId, claimToken, retries, e);
     }
   }
 
-  private void markSent(long id, String requestId) {
-    int updated = persistence.markCallbackSent(id, requestId);
+  private void markSent(long id, String requestId, String claimToken) {
+    int updated = persistence.markCallbackSent(id, requestId, claimToken);
     log.info("hr.callback acknowledged taskId={} requestId={} recorded={}", id, requestId, updated);
   }
 
@@ -123,13 +130,13 @@ public class PreOnboardingCallbackService {
         task.get("id"), task.get("requestId"), result, refreshed, (System.nanoTime() - started) / 1_000_000);
   }
 
-  private void retry(long id, String requestId, int retries, Exception error) {
+  private void retry(long id, String requestId, String claimToken, int retries, Exception error) {
     Integer http = error instanceof CallbackHttpException failure ? Integer.valueOf(failure.status)
         : error instanceof org.springframework.web.client.RestClientResponseException failure ? Integer.valueOf(failure.getStatusCode().value()) : null;
     String message = error instanceof org.springframework.web.client.RestClientException
         ? error.getClass().getSimpleName() : error.getMessage();
     if (message == null) message = "回传失败";
-    int recorded = persistence.markCallbackRetry(id, requestId, retries + 1, http, message.substring(0, Math.min(900, message.length())));
+    int recorded = persistence.markCallbackRetry(id, requestId, claimToken, retries + 1, http, message.substring(0, Math.min(900, message.length())));
     log.warn("hr.callback failed taskId={} requestId={} attempt={} http={} type={} recorded={} retryLimitReached={}",
         id, requestId, retries + 1, http, error.getClass().getSimpleName(), recorded, retries + 1 >= 5);
   }

@@ -22,6 +22,12 @@ export type Retake = {
   status: "SUBMITTED" | "IN_PROGRESS" | "PENDING_REVIEW"; passId: number; passScore: number; passAt: string; score: number; passed: number; startedAt: string;
 };
 export type Operation = { id: string; status: "PREVIEW" | "SUCCEEDED"; preview: Preview };
+export type HrCallbackFailure = {
+  id: number; employeeId: number; name: string | null; phone: string | null; batchCode: string;
+  result: "PASS" | "FAIL"; retryCount: number; lastHttpStatus: number | null;
+  lastError: string | null; failedAt: string | null;
+};
+export type HrCallbackFailurePage = { records: HrCallbackFailure[]; total: number; page: number; pageSize: number };
 const base = "/management/maintenance";
 export const maintenanceApi = {
   retakes: (afterId: number) => apiClient.get<Retake[]>(`${base}/retakes?afterId=${afterId}`),
@@ -29,4 +35,7 @@ export const maintenanceApi = {
   preview: (selection: Selection) => apiClient.post<Preview>(`${base}/preview`, selection, { timeout: 90000 }),
   execute: (id: string, confirmation: string) => apiClient.post<Operation>(`${base}/operations/${encodeURIComponent(id)}/execute`, { confirmation }, { timeout: 90000 }),
   history: () => apiClient.get<Operation[]>(`${base}/operations`),
+  failedHrCallbacks: (page: number, pageSize: number, keyword?: string) =>
+    apiClient.get<HrCallbackFailurePage>(`${base}/hr-callbacks/failed`, { page, pageSize, keyword: keyword || undefined }),
+  retryHrCallback: (id: number) => apiClient.post<{taskId: number; status: "PENDING"; message: string}>(`${base}/hr-callbacks/${id}/retry`),
 };

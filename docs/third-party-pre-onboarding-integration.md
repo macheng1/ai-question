@@ -138,6 +138,8 @@ X-API-Key: <由 E-learning 通过安全渠道提供的 API Key>
 | `employees[].employeeNo` | String | 否 | 工号或人员编号 |
 | `employees[].effectiveDate` | String | 否 | 预计入职日期，格式 `yyyy-MM-dd` |
 
+批次编号中的年月优先使用请求内第一条有效的 `effectiveDate`；请求未提供有效日期时使用系统当前年月。每个人员的 `effectiveDate` 同时写入批次明细。
+
 ### 3.4 字段校验
 
 - `name` 不能为空；
@@ -171,7 +173,7 @@ sourceSystem + externalUserId
 ### 4.2 第三方有 externalUserId
 
 - 首次推送：创建本系统待入职人员，并保存第三方人员 ID；
-- 重复推送：更新该人员的姓名、手机号、邮箱等资料，不重复创建；
+- 重复推送：`externalUserId` 或手机号已存在时返回 `UNCHANGED`，不更新人员资料、不重复创建，也不重复分配培训；
 - 课程和考试记录继续关联原本系统人员，不创建新学习对象；
 - 第三方人员 ID发生变化时，不建议直接覆盖，需进入异常处理确认。
 

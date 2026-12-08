@@ -20,7 +20,7 @@
   <select id="findLatestAttempt" resultType="java.util.LinkedHashMap">
     SELECT a.status,a.passed,(<include refid="com.aiquestion.repository.PublicExamRepository.employeeAttemptCount"/>) attemptCount
     <include refid="com.aiquestion.repository.PublicExamRepository.employeeAttempts"/>
-    ORDER BY a.id DESC LIMIT 1
+    ORDER BY (a.status='SUBMITTED' AND a.passed=1) DESC,a.id DESC LIMIT 1
   </select>
   <select id="findExpiredCandidates" resultType="java.util.LinkedHashMap">
     SELECT ta.employee_id employeeId, MIN(exam.id) taskId
@@ -28,6 +28,10 @@
       AND ta.employee_id &gt; #{afterEmployee}
       AND (exam.status='ENDED' OR exam.end_at &lt;= CURRENT_TIMESTAMP(3))
       AND EXISTS (SELECT 1 FROM organization_employee e WHERE e.id=ta.employee_id AND e.data_source='THIRD_PARTY')
+      AND NOT EXISTS (SELECT 1 FROM assessment_participant passed_owner
+                      JOIN assessment_attempt passed_attempt ON passed_attempt.participant_id=passed_owner.id
+                      WHERE passed_owner.employee_id=ta.employee_id AND passed_attempt.task_id=exam.id
+                        AND passed_attempt.status='SUBMITTED' AND passed_attempt.passed=1)
       AND (SELECT a.status='SUBMITTED' AND a.passed=0
            FROM assessment_participant p JOIN assessment_attempt a ON a.participant_id=p.id
            WHERE p.employee_id=ta.employee_id AND a.task_id=exam.id ORDER BY a.id DESC LIMIT 1)
@@ -42,7 +46,7 @@
   </insert>
   <update id="updateCallbackTask">
     UPDATE pre_onboarding_callback_task
-    SET request_id=#{requestId},result=#{result},payload_json=CAST(#{payload} AS JSON),status='PENDING',retry_count=0,next_retry_at=CURRENT_TIMESTAMP(3),failed_at=NULL,failure_notified_at=NULL,last_http_status=NULL,last_error=NULL,sent_at=NULL
+    SET request_id=#{requestId},result=#{result},payload_json=CAST(#{payload} AS JSON),status='PENDING',retry_count=0,next_retry_at=CURRENT_TIMESTAMP(3),failed_at=NULL,failure_notified_at=NULL,last_http_status=NULL,last_error=NULL,sent_at=NULL,claim_token=NULL,claimed_at=NULL
     WHERE employee_id=#{employeeId} AND result &lt;&gt; #{result}
   </update>
 </mapper>

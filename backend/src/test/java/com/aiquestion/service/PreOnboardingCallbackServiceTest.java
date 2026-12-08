@@ -26,7 +26,7 @@ class PreOnboardingCallbackServiceTest {
     var repository = mock(PreOnboardingIntegrationRepository.class);
     var tokenService = mock(LaixinTokenService.class);
     var service = new PreOnboardingCallbackService(repository, tokenService,
-        "https://example.com/callback", "operator", false, false, 60000);
+        "https://example.com/callback", "operator", false, false, 60000, 60000, 60000);
 
     service.dispatch();
 

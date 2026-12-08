@@ -43,7 +43,8 @@ public class PreOnboardingIntegrationController {
       HttpServletRequest request,
       @Valid @RequestBody EmployeePushCommand command) {
     service.authenticate(apiKey, request.getRemoteAddr());
-    return service.push(command.sourceSystem(), command.employees().stream().map(EmployeeInput::from).toList());
+    return service.push(command.sourceSystem(), command.employees().stream()
+        .map(input -> input == null ? null : EmployeeInput.from(input)).toList());
   }
 
   /** 仅供管理员通过后端工具人工恢复失败任务，不提供前端入口。 */
@@ -62,7 +63,7 @@ public class PreOnboardingIntegrationController {
 
   public record EmployeePushCommand(
       @NotBlank @Size(max = 50) String sourceSystem,
-      @NotEmpty @Size(max = 500) List<@Valid EmployeeInput> employees) {}
+      @NotEmpty @Size(max = 500) List<EmployeeInput> employees) {}
 
   public record EmployeeInput(
       @Size(max = 191) String externalUserId,

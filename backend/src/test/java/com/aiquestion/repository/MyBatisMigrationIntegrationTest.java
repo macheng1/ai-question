@@ -521,7 +521,7 @@ class MyBatisMigrationIntegrationTest {
     var batch = (String) tx.execute(st -> hr.push("hr", List.of(input, input))).data().get("batchCode");
     var entries = operationsLogs.read(owner, 0, null, batch, null, 100).entries().toString();
     assertTrue(entries.contains("row=2 reason=invalid_or_duplicate"));
-    assertTrue(entries.contains("created=1 updated=0 failed=1"));
+    assertTrue(entries.contains("created=1 updated=0 unchanged=0 failed=1"));
     assertTrue(entries.contains("hr.transaction committed"));
     assertFalse(entries.contains(input.phone()));
     assertFalse(entries.contains(input.email()));
@@ -584,6 +584,17 @@ class MyBatisMigrationIntegrationTest {
     publicExams.submit(retake);
     hrResults.onExamSubmitted(employee, exam);
     assertEquals(2, jdbc.queryForObject("SELECT retry_count FROM pre_onboarding_callback_task WHERE employee_id=?", Integer.class, employee));
+  }
+
+  @Test void hrTreatsExamAsPassedWhenAnyHistoricalAttemptPassed() throws Exception {
+    long exam = createExam();
+    linkHrTraining(exam);
+    hrAttempt(exam, "SUBMITTED", true);
+    hrAttempt(exam, "SUBMITTED", false);
+
+    hrResults.onExamSubmitted(employee, exam);
+
+    assertEquals(List.of("PASS"), hrCallbacks());
   }
 
   @Test void hrCatchesUpAfterDeadlineAndWaitsForUnfinishedWork() throws Exception {

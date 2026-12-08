@@ -6,6 +6,7 @@ import { maintenanceApi, type FilterValues, type CleanupKind, type Operation, ty
 
 import { RetakePicker, RetakeDetails } from "./RetakePicker";
 import { TrainingCorrections } from "./TrainingCorrections";
+import { HrCallbackFailures } from "./HrCallbackFailures";
 import { MaintenanceFilters, FilterSummary } from "./MaintenanceFilters";
 
 const labels: Record<CleanupKind, string> = {
@@ -99,6 +100,7 @@ export function MaintenancePage() {
           <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-sm text-slate-500">当前企业</p><h2 className="mt-1 text-xl font-semibold">{options.account.unit_name || options.account.name}</h2></div><div className="text-sm leading-6 text-slate-600"><p>保留管理员：{options.account.name} · {options.account.phone}</p><p>账号及现有密码保持不变</p></div></div>
         </section>
         <TrainingCorrections options={options} />
+        <HrCallbackFailures />
         <div className="grid gap-6 lg:grid-cols-[1fr_1.25fr]">
           <section className={`${panel} space-y-5`}>
             <h2 className="text-lg font-semibold">1. 选择清理范围</h2>

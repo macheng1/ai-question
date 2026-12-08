@@ -13,7 +13,7 @@
   <insert id="insertBatch" useGeneratedKeys="true" keyProperty="generated.id" keyColumn="id">
     INSERT INTO pre_onboarding_batch(enterprise_id,source_system,batch_code,total_count) VALUES(#{enterpriseId},#{sourceSystem},#{batchCode},#{total})
   </insert>
-  <update id="updateBatchCounts">UPDATE pre_onboarding_batch SET created_count=#{created},updated_count=#{updated},failed_count=#{failed} WHERE id=#{batchId}</update>
+  <update id="updateBatchCounts">UPDATE pre_onboarding_batch SET created_count=#{created},updated_count=#{updated},unchanged_count=#{unchanged},failed_count=#{failed} WHERE id=#{batchId}</update>
   <update id="completeBatch">UPDATE pre_onboarding_batch SET status=#{status},completed_at=CURRENT_TIMESTAMP(3) WHERE id=#{batchId}</update>
   <select id="findExternalIdentity" resultType="java.util.LinkedHashMap">
     SELECT x.local_id employeeId
@@ -33,10 +33,10 @@
   </select>
   <insert id="insertExternalIdentity">INSERT INTO organization_external_identity(enterprise_id,source_system,entity_type,external_id,local_id,last_synced_at) VALUES(#{enterpriseId},#{sourceSystem},'EMPLOYEE',#{externalUserId},#{employeeId},CURRENT_TIMESTAMP(3))</insert>
   <insert id="insertBatchItem">
-    INSERT INTO pre_onboarding_batch_item(batch_id,employee_id,external_user_id,name,phone,result,error_code,error_message) VALUES(#{batchId},#{employeeId},#{externalUserId},#{name},#{phone},#{result},#{errorCode},#{errorMessage})
+    INSERT INTO pre_onboarding_batch_item(batch_id,employee_id,external_user_id,name,phone,effective_date,result,error_code,error_message) VALUES(#{batchId},#{employeeId},#{externalUserId},#{name},#{phone},#{effectiveDate},#{result},#{errorCode},#{errorMessage})
   </insert>
   <insert id="insertEmployee" useGeneratedKeys="true" keyProperty="generated.id" keyColumn="id">
-    INSERT INTO organization_employee(created_by,department_id,name,phone,email,status,data_source) VALUES(#{enterpriseId},#{departmentId},#{name},#{phone},#{email},#{status},#{dataSource})
+    INSERT INTO organization_employee(created_by,department_id,name,phone,email,employee_no,status,data_source) VALUES(#{enterpriseId},#{departmentId},#{name},#{phone},#{email},#{employeeNo},#{status},#{dataSource})
   </insert>
   <update id="updateEmployee">UPDATE organization_employee SET name=#{name},phone=#{phone},email=COALESCE(#{email},email),status=#{status},department_id=#{departmentId} WHERE id=#{employeeId}</update>
   <insert id="insertCallbackTask">
@@ -44,21 +44,50 @@
   </insert>
   <update id="updateCallbackTask">
     UPDATE pre_onboarding_callback_task
-    SET request_id=#{requestId},result=#{result},payload_json=CAST(#{payload} AS JSON),status='PENDING',retry_count=0,next_retry_at=CURRENT_TIMESTAMP(3),failed_at=NULL,failure_notified_at=NULL,last_http_status=NULL,last_error=NULL,sent_at=NULL
+    SET request_id=#{requestId},result=#{result},payload_json=CAST(#{payload} AS JSON),status='PENDING',retry_count=0,next_retry_at=CURRENT_TIMESTAMP(3),failed_at=NULL,failure_notified_at=NULL,last_http_status=NULL,last_error=NULL,sent_at=NULL,claim_token=NULL,claimed_at=NULL
     WHERE employee_id=#{employeeId}
   </update>
   <select id="findPendingCallbacks" resultType="java.util.LinkedHashMap">
-    SELECT id,enterprise_id enterpriseId,employee_id employeeId,batch_code batchCode,request_id requestId,payload_json payload,retry_count retryCount FROM pre_onboarding_callback_task WHERE status='PENDING' AND (next_retry_at IS NULL OR next_retry_at&lt;=CURRENT_TIMESTAMP(3)) ORDER BY id LIMIT #{limit}
+    SELECT id,enterprise_id enterpriseId,employee_id employeeId,batch_code batchCode,request_id requestId,payload_json payload,retry_count retryCount
+    FROM pre_onboarding_callback_task
+    WHERE (status='PENDING' AND (next_retry_at IS NULL OR next_retry_at&lt;=CURRENT_TIMESTAMP(3)))
+       OR (status='PROCESSING' AND claimed_at&lt;=DATE_SUB(CURRENT_TIMESTAMP(3),INTERVAL 5 MINUTE))
+    ORDER BY id LIMIT #{limit}
   </select>
-  <update id="markCallbackSent">UPDATE pre_onboarding_callback_task SET status='SENT',sent_at=CURRENT_TIMESTAMP(3) WHERE id=#{id} AND request_id=#{requestId} AND status='PENDING'</update>
-  <update id="markCallbackRetry">UPDATE pre_onboarding_callback_task SET status=CASE WHEN #{retryCount}&gt;=5 THEN 'FAILED' ELSE 'PENDING' END,retry_count=#{retryCount},last_http_status=#{httpStatus},last_error=#{error},failed_at=CASE WHEN #{retryCount}&gt;=5 THEN CURRENT_TIMESTAMP(3) ELSE failed_at END,next_retry_at=DATE_ADD(CURRENT_TIMESTAMP(3), INTERVAL CASE #{retryCount} WHEN 1 THEN 1 WHEN 2 THEN 5 WHEN 3 THEN 30 WHEN 4 THEN 120 ELSE 1440 END MINUTE) WHERE id=#{id} AND request_id=#{requestId} AND status='PENDING'</update>
+  <update id="claimCallback">
+    UPDATE pre_onboarding_callback_task SET status='PROCESSING',claim_token=#{claimToken},claimed_at=CURRENT_TIMESTAMP(3)
+    WHERE id=#{id} AND request_id=#{requestId}
+      AND ((status='PENDING' AND (next_retry_at IS NULL OR next_retry_at&lt;=CURRENT_TIMESTAMP(3)))
+        OR (status='PROCESSING' AND claimed_at&lt;=DATE_SUB(CURRENT_TIMESTAMP(3),INTERVAL 5 MINUTE)))
+  </update>
+  <update id="markCallbackSent">UPDATE pre_onboarding_callback_task SET status='SENT',sent_at=CURRENT_TIMESTAMP(3),claim_token=NULL,claimed_at=NULL WHERE id=#{id} AND request_id=#{requestId} AND claim_token=#{claimToken} AND status='PROCESSING'</update>
+  <update id="markCallbackRetry">UPDATE pre_onboarding_callback_task SET status=CASE WHEN #{retryCount}&gt;=5 THEN 'FAILED' ELSE 'PENDING' END,retry_count=#{retryCount},last_http_status=#{httpStatus},last_error=#{error},failed_at=CASE WHEN #{retryCount}&gt;=5 THEN CURRENT_TIMESTAMP(3) ELSE failed_at END,next_retry_at=DATE_ADD(CURRENT_TIMESTAMP(3), INTERVAL CASE #{retryCount} WHEN 1 THEN 1 WHEN 2 THEN 5 WHEN 3 THEN 30 WHEN 4 THEN 120 ELSE 1440 END MINUTE),claim_token=NULL,claimed_at=NULL WHERE id=#{id} AND request_id=#{requestId} AND claim_token=#{claimToken} AND status='PROCESSING'</update>
   <select id="findFailedCallbacksForNotification" resultType="java.util.LinkedHashMap">
     SELECT c.id,c.enterprise_id enterpriseId,c.employee_id employeeId,c.batch_code batchCode,c.result,c.retry_count retryCount,c.last_http_status lastHttpStatus,c.last_error lastError,c.failed_at failedAt,e.name,e.phone
     FROM pre_onboarding_callback_task c LEFT JOIN organization_employee e ON e.id=c.employee_id
     WHERE c.status='FAILED' AND c.retry_count&gt;=5 AND c.failure_notified_at IS NULL
       AND c.failed_at&lt;=CURRENT_TIMESTAMP(3) ORDER BY c.failed_at,c.id LIMIT 500
   </select>
+  <sql id="failedCallbackFilter">
+    FROM pre_onboarding_callback_task c
+    LEFT JOIN organization_employee e ON e.id=c.employee_id AND e.created_by=c.enterprise_id
+    WHERE c.enterprise_id=#{enterpriseId} AND c.status='FAILED'
+    <if test="keyword != null and keyword != ''">
+      AND (e.name LIKE CONCAT('%',#{keyword},'%')
+        OR e.phone LIKE CONCAT('%',#{keyword},'%')
+        OR c.batch_code LIKE CONCAT('%',#{keyword},'%'))
+    </if>
+  </sql>
+  <select id="countFailedCallbacks" resultType="long">
+    SELECT COUNT(*) <include refid="failedCallbackFilter"/>
+  </select>
+  <select id="findFailedCallbacks" resultType="java.util.LinkedHashMap">
+    SELECT c.id,c.employee_id employeeId,c.batch_code batchCode,c.result,c.retry_count retryCount,
+           c.last_http_status lastHttpStatus,c.last_error lastError,c.failed_at failedAt,e.name,e.phone
+    <include refid="failedCallbackFilter"/>
+    ORDER BY c.failed_at DESC,c.id DESC LIMIT #{offset},#{limit}
+  </select>
   <update id="markFailureNotified">UPDATE pre_onboarding_callback_task SET failure_notified_at=CURRENT_TIMESTAMP(3) WHERE id=#{id} AND status='FAILED' AND failure_notified_at IS NULL</update>
   <update id="clearFailureNotification">UPDATE pre_onboarding_callback_task SET failure_notified_at=NULL WHERE id=#{id} AND status='FAILED'</update>
-  <update id="resetCallbackForRetry">UPDATE pre_onboarding_callback_task SET status='PENDING',retry_count=0,next_retry_at=CURRENT_TIMESTAMP(3),failure_notified_at=NULL,failed_at=NULL WHERE id=#{id} AND enterprise_id=#{enterpriseId} AND status='FAILED'</update>
+  <update id="resetCallbackForRetry">UPDATE pre_onboarding_callback_task SET status='PENDING',retry_count=0,next_retry_at=CURRENT_TIMESTAMP(3),failure_notified_at=NULL,failed_at=NULL,claim_token=NULL,claimed_at=NULL WHERE id=#{id} AND enterprise_id=#{enterpriseId} AND status='FAILED'</update>
 </mapper>

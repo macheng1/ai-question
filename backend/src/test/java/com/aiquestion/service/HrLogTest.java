@@ -35,9 +35,11 @@ class HrLogTest {
       when(repository.findPendingCallbacks(20)).thenReturn(List.of(Map.of("id", 7L, "enterpriseId", 12L,
           "employeeId", 42L, "requestId", "safe-request-7", "batchCode", "TEST-001",
           "payload", Map.of("userIdentity", Map.of("phone", "private-invalid-phone"), "result", "PASS"))));
+      when(repository.claimCallback(eq(7L), eq("safe-request-7"), anyString())).thenReturn(1);
       new PreOnboardingCallbackService(repository, mock(LaixinTokenService.class), "http://localhost", "ops",
-          false, true, 60000).dispatch();
-      verify(repository).markCallbackRetry(eq(7L), eq("safe-request-7"), eq(1), isNull(), anyString());
+          false, true, 60000, 60000, 60000).dispatch();
+      verify(repository).markCallbackRetry(eq(7L), eq("safe-request-7"), anyString(), eq(1),
+          org.mockito.ArgumentMatchers.<Integer>isNull(), anyString());
       assertNull(BackendLogContext.owner());
       assertTrue(logs.read(11, 0, null, "safe-request-7", null, 20).entries().isEmpty());
       assertTrue(logs.read(99, 0, null, "hr.", null, 20).entries().isEmpty());

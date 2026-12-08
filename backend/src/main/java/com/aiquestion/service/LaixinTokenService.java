@@ -31,9 +31,14 @@ public class LaixinTokenService {
       @Value("${integration.pre-onboarding.laixin-token-url:}") String tokenUrl,
       @Value("${integration.pre-onboarding.laixin-corp-id:}") String corpId,
       @Value("${integration.pre-onboarding.laixin-app-key:}") String appKey,
-      @Value("${integration.pre-onboarding.laixin-app-secret:}") String appSecret) {
+      @Value("${integration.pre-onboarding.laixin-app-secret:}") String appSecret,
+      @Value("${integration.pre-onboarding.http-connect-timeout-ms:60000}") long connectTimeoutMs,
+      @Value("${integration.pre-onboarding.http-read-timeout-ms:60000}") long readTimeoutMs) {
     this.redis = redis;
-    this.client = RestClient.builder().build();
+    var requestFactory = new org.springframework.http.client.SimpleClientHttpRequestFactory();
+    requestFactory.setConnectTimeout(java.time.Duration.ofMillis(connectTimeoutMs));
+    requestFactory.setReadTimeout(java.time.Duration.ofMillis(readTimeoutMs));
+    this.client = RestClient.builder().requestFactory(requestFactory).build();
     this.authorizeUrl = trim(authorizeUrl);
     this.tokenUrl = trim(tokenUrl);
     this.corpId = trim(corpId);
