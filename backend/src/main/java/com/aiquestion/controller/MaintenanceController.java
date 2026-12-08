@@ -14,6 +14,9 @@ public class MaintenanceController {
   @GetMapping("/options") public ApiResponse<MaintenanceService.Options> options() {
     return ApiResponse.ok(service.options(ManagementAccess.userId()));
   }
+  @GetMapping("/retakes") public ApiResponse<List<java.util.Map<String,Object>>> retakes(@RequestParam(defaultValue="0") long afterId) {
+    return ApiResponse.ok(service.retakes(ManagementAccess.userId(), afterId));
+  }
   @PostMapping("/preview") public ApiResponse<MaintenanceService.Preview> preview(@RequestBody MaintenanceService.Selection selection) {
     return ApiResponse.ok(service.preview(ManagementAccess.userId(), selection));
   }

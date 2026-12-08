@@ -48,6 +48,42 @@ class MaintenanceIntegrationTest {
   int count(String table,long id) { return db.queryForObject("SELECT COUNT(*) FROM "+table+" WHERE id=?",Integer.class,id); }
   MaintenanceService.Selection trainings(long... ids) { return new MaintenanceService.Selection("TRAININGS",Arrays.stream(ids).boxed().toList(),null); }
 
+  @Test void cleansOnlySelectedGradedRetakesAfterTheFirstKnownPass() {
+    long p = insert("INSERT INTO assessment_participant(task_id,employee_id,candidate_name,attempt_count) VALUES(?,?,'原报名',2)",exam,employee);
+    long p2 = insert("INSERT INTO assessment_participant(task_id,employee_id,candidate_name,attempt_count) VALUES(?,?,'再次报名',4)",exam,employee);
+    long first = attempt(p,1,"SUBMITTED",true,1);
+    db.update("UPDATE assessment_attempt SET reviewed_at='2026-01-01 03:00:00' WHERE id=?",first);
+    long beforeReview = attempt(p,2,"SUBMITTED",false,2);
+    long failed = attempt(p2,1,"SUBMITTED",false,4);
+    long laterPass = attempt(p2,2,"SUBMITTED",true,5);
+    long pending = attempt(p2,3,"PENDING_REVIEW",false,6);
+    long active = attempt(p2,4,"IN_PROGRESS",false,7);
+    assertEquals(List.of(failed,laterPass,pending,active),service.retakes(owner,0).stream().map(r->((Number)r.get("id")).longValue()).toList());
+    assertTrue(service.retakes(other,0).isEmpty());
+    var selection = new MaintenanceService.Selection("AFTER_PASS",List.of(),null,List.of(),null,null,List.of(failed));
+    assertThrows(BusinessException.class,()->service.preview(other,selection));
+    for(long id: List.of(first,beforeReview,pending,active)) {
+      var invalid = new MaintenanceService.Selection("AFTER_PASS",List.of(),null,List.of(),null,null,List.of(id));
+      assertThrows(BusinessException.class,()->service.preview(owner,invalid));
+    }
+    var preview=service.preview(owner,selection);
+    assertEquals(1,preview.retakes().size());
+    assertEquals(1,count("assessment_attempt",failed));
+    db.update("UPDATE assessment_attempt SET score=56 WHERE id=?",failed);
+    assertThrows(BusinessException.class,()->service.execute(owner,preview.id(),"确认清理"));
+    var fresh=service.preview(owner,selection);
+    assertEquals("SUCCEEDED",service.execute(owner,fresh.id(),"确认清理").status());
+    assertEquals("SUCCEEDED",service.execute(owner,fresh.id(),"确认清理").status());
+    assertEquals(0,count("assessment_attempt",failed));
+    for(long id:List.of(first,beforeReview,laterPass,pending,active)) assertEquals(1,count("assessment_attempt",id));
+    assertEquals(3,db.queryForObject("SELECT attempt_count FROM assessment_participant WHERE id=?",Integer.class,p2));
+  }
+  private long attempt(long participant,int no,String status,boolean passed,int hour) {
+    String time=String.format("2026-01-01 %02d:00:00",hour);
+    return insert("INSERT INTO assessment_attempt(task_id,participant_id,attempt_no,status,passed,started_at,submitted_at) VALUES(?,?,?,?,?,?,?)",
+        exam,participant,no,status,passed,time,"IN_PROGRESS".equals(status)?null:time);
+  }
+
   @Test void hiddenRouteStillRequiresAdminAndDoesNotAcceptAnotherTenant() throws Exception {
     mvc.perform(get("/management/maintenance/options")).andExpect(status().isUnauthorized());
     String learner="Bearer "+tokens.issue(new AccountIdentity(employee,AccountType.EMPLOYEE,owner)).accessToken();

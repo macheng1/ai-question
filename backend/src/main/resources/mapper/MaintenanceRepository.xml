@@ -1,6 +1,39 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.aiquestion.repository.MaintenanceRepository">
+<select id="lockOwnedExam" resultType="long">
+  SELECT id FROM assessment_task WHERE id=#{task} AND created_by=#{owner} FOR UPDATE
+</select>
+<select id="afterPass" resultType="java.util.LinkedHashMap">
+  WITH passes AS (
+    SELECT a.id,a.task_id,p.employee_id,a.score,COALESCE(a.reviewed_at,a.submitted_at) result_at,
+           ROW_NUMBER() OVER (PARTITION BY a.task_id,p.employee_id ORDER BY COALESCE(a.reviewed_at,a.submitted_at),a.id) pass_rank
+    FROM assessment_task t JOIN assessment_attempt a ON a.task_id=t.id
+    JOIN assessment_participant p ON p.id=a.participant_id AND p.task_id=t.id
+    WHERE t.created_by=#{owner} AND p.employee_id IS NOT NULL
+      AND a.status='SUBMITTED' AND a.passed=1 AND COALESCE(a.reviewed_at,a.submitted_at) IS NOT NULL
+    <if test="!ids.isEmpty()">
+      AND t.id IN (SELECT task_id FROM assessment_attempt WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>)
+    </if>
+  )
+  SELECT a.id,p.id participantId,p.employee_id employeeId,p.candidate_name candidateName,t.id taskId,t.name examName,
+         f.id passId,f.score passScore,CAST(f.result_at AS CHAR) passAt,
+         a.status, a.score,a.passed+0 passed,CAST(a.started_at AS CHAR) startedAt
+  FROM passes f JOIN assessment_participant p ON p.task_id=f.task_id AND p.employee_id=f.employee_id
+  JOIN assessment_attempt a ON a.participant_id=p.id AND a.task_id=f.task_id
+  JOIN assessment_task t ON t.id=f.task_id
+  WHERE f.pass_rank=1 AND a.id&gt;f.id AND a.started_at&gt;=f.result_at AND a.status IN ('SUBMITTED','IN_PROGRESS','PENDING_REVIEW')
+    <if test="!ids.isEmpty()">AND a.status='SUBMITTED'</if>
+    AND a.id&gt;#{afterId}
+    <if test="!ids.isEmpty()">AND a.id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach></if>
+  ORDER BY a.id
+  <if test="ids.isEmpty()">LIMIT 51</if>
+</select>
+<update id="refreshAttemptCounts">
+  UPDATE assessment_participant p SET attempt_count=(SELECT COUNT(*) FROM assessment_attempt a WHERE a.participant_id=p.id)
+  WHERE p.id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+</update>
 <select id="rows" resultType="java.util.LinkedHashMap"><choose>
 <when test="table.name() == 'ASSESSMENT_TASK'">SELECT x.* FROM assessment_task x WHERE x.created_by=#{s.owner} AND x.id IN <foreach collection="s.examIds" item="v" open="(" separator="," close=")">#{v}</foreach> ORDER BY x.id LIMIT 50001 FOR UPDATE</when>
 <when test="table.name() == 'TRAINING'">SELECT x.* FROM training x WHERE x.created_by=#{s.owner} AND x.id IN <foreach collection="s.trainingIds" item="v" open="(" separator="," close=")">#{v}</foreach> ORDER BY x.id LIMIT 50001 FOR UPDATE</when>

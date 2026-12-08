@@ -13,6 +13,9 @@ public interface MaintenanceRepository {
   List<Map<String,Object>> trainings(@Param("owner") long owner);
   List<Map<String,Object>> departments(@Param("owner") long owner);
   List<Map<String,Object>> employees(@Param("owner") long owner);
+  List<Map<String,Object>> afterPass(@Param("owner") long owner, @Param("afterId") long afterId, @Param("ids") List<Long> ids);
+  Long lockOwnedExam(@Param("owner") long owner, @Param("task") long task);
+  int refreshAttemptCounts(@Param("ids") List<Long> ids);
   List<Long> examIds(@Param("owner") long owner);
   Long examOwner(@Param("exam") long exam);
   int examReferencedElsewhere(@Param("exam") long exam, @Param("ids") List<Long> ids);

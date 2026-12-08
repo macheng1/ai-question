@@ -18,7 +18,10 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class MaintenanceService {
   public record Selection(String kind, List<Long> trainingIds, Long departmentId,
-      List<Long> employeeIds, String employeeMode, MaintenanceFilters filters) {
+      List<Long> employeeIds, String employeeMode, MaintenanceFilters filters, List<Long> attemptIds) {
+    public Selection(String kind, List<Long> trainingIds, Long departmentId, List<Long> employeeIds, String employeeMode, MaintenanceFilters filters) {
+      this(kind, trainingIds, departmentId, employeeIds, employeeMode, filters, null);
+    }
     public Selection(String kind, List<Long> trainingIds, Long departmentId, List<Long> employeeIds, String employeeMode) {
       this(kind, trainingIds, departmentId, employeeIds, employeeMode, null);
     }
@@ -30,6 +33,13 @@ public class MaintenanceService {
       bad("不支持的清理参数：" + name);
     }
     public Selection validated() {
+      if ("AFTER_PASS".equals(kind)) {
+        var ids = normalizedIds(attemptIds);
+        if (ids.isEmpty() || departmentId != null || filters != null || employeeMode != null ||
+            !normalizedIds(trainingIds).isEmpty() || !normalizedIds(employeeIds).isEmpty()) bad("请选择要清理的重考答卷");
+        return new Selection(kind, List.of(), null, List.of(), null, null, ids);
+      }
+      if (attemptIds != null && !attemptIds.isEmpty()) bad("该清理类型不接受答卷编号");
       if (!Set.of("TRAININGS", "DEPARTMENT", "EMPLOYEES", "ENTERPRISE").contains(kind == null ? "" : kind)) bad("请选择清理类型");
       var tids = normalizedIds(trainingIds);
       var eids = normalizedIds(employeeIds);
@@ -55,7 +65,7 @@ public class MaintenanceService {
   public record Item(String label, int count) {}
   public record Target(long id, String name, String phone) {}
   public record Preview(String id, String kind, long expiresAt, Map<String,Object> account,
-      List<Target> trainings, List<Target> employees, List<Item> items, List<String> retained, String confirmation, Selection selection) {}
+      List<Target> trainings, List<Target> employees, List<Item> items, List<String> retained, String confirmation, Selection selection, List<Map<String,Object>> retakes) {}
   public record Operation(String id, String status, Preview preview) {}
   public record Options(Map<String,Object> account, List<Map<String,Object>> trainings,
       List<Map<String,Object>> departments, List<Map<String,Object>> employees) {}
@@ -113,16 +123,24 @@ public class MaintenanceService {
     Selection selection = request.validated();
     return transaction.execute(status -> {
       audience.lockAllocationOwner(owner);
-      var snapshot = snapshot(owner, selection);
       String id = UUID.randomUUID().toString();
       long expires = System.currentTimeMillis() + 600_000;
+      if ("AFTER_PASS".equals(selection.kind)) {
+        var records = selectedRetakes(owner, selection);
+        var result = new Preview(id, selection.kind, expires, repo.account(owner), List.of(), List.of(),
+            List.of(new Item("重考答卷（含作答明细和试题快照）", records.size())),
+            List.of("首次通过的成绩、此前答卷及其他未选答卷", "学员、学习记录和考试分配"), "确认清理", selection, records);
+        repo.insertOperation(id, owner, encode(selection), sha256Json(records), encode(result), expires);
+        return result;
+      }
+      var snapshot = snapshot(owner, selection);
       var items = snapshot.rows.entrySet().stream().filter(e -> !e.getValue().isEmpty())
           .map(e -> new Item(e.getKey().label, e.getValue().size())).toList();
       var retained = new ArrayList<>(List.of("当前企业管理员账号及现有密码", "操作审计和维护记录", "服务器及 EDS 中的物理文件", "其他企业数据、平台公共题库和全局历史记录"));
       if ("RECORDS_ONLY".equals(selection.employeeMode)) retained.add("所选学员、部门、培训名单、考试名单及人员分配关系");
       if (!snapshot.scope.enterprise) retained.add("部门、题库、试卷及未选中的培训；共享考试不会随培训删除");
       var result = new Preview(id, selection.kind, expires, repo.account(owner), snapshot.trainings,
-          snapshot.employees, items, retained, "确认清理", selection);
+          snapshot.employees, items, retained, "确认清理", selection, null);
       repo.insertOperation(id, owner, encode(selection), snapshot.hash, encode(result), expires);
       return result;
     });
@@ -138,6 +156,18 @@ public class MaintenanceService {
       if ("SUCCEEDED".equals(row.get("status"))) return new Operation(id, "SUCCEEDED", preview);
       if (number(row.get("expires_at")) < System.currentTimeMillis()) bad("预览已过期，请重新预览");
       var selection = decode(row.get("selection_json").toString(), Selection.class).validated();
+      if ("AFTER_PASS".equals(selection.kind)) {
+        // Serialize with exam starts before checking the live records and rebuilding attempt counts.
+        for (long task : preview.retakes.stream().map(r -> number(r.get("taskId"))).distinct().sorted().toList())
+          if (repo.lockOwnedExam(owner, task) == null) bad("考试场次已变化，请重新预览");
+        var records = selectedRetakes(owner, selection);
+        if (!sha256Json(records).equals(row.get("snapshot_hash"))) bad("重考记录已变化，请重新预览");
+        if (repo.deleteRows(MaintenanceTable.ASSESSMENT_ATTEMPT, records) != records.size())
+          bad("答卷已变化，请重新预览");
+        repo.refreshAttemptCounts(records.stream().map(r -> number(r.get("participantId"))).distinct().toList());
+        repo.completeOperation(owner, id);
+        return new Operation(id, "SUCCEEDED", preview);
+      }
       var current = snapshot(owner, selection);
       if (!current.hash.equals(row.get("snapshot_hash"))) bad("人员或关联数据已发生变化，请重新预览后操作");
       cleanBindings(current);
@@ -149,6 +179,17 @@ public class MaintenanceService {
       repo.completeOperation(owner, id);
       return new Operation(id, "SUCCEEDED", preview);
     });
+  }
+
+  public List<Map<String,Object>> retakes(long owner, long afterId) {
+    if (afterId < 0) bad("答卷编号无效");
+    return repo.afterPass(owner, afterId, List.of());
+  }
+
+  private List<Map<String,Object>> selectedRetakes(long owner, Selection selection) {
+    var records = repo.afterPass(owner, 0, selection.attemptIds);
+    if (records.size() != selection.attemptIds.size()) bad("所选答卷已变化或不属于本企业，请重新查询");
+    return records;
   }
 
   public List<Operation> history(long owner) {
