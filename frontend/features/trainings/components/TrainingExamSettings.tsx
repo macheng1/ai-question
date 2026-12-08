@@ -81,7 +81,6 @@ export function TrainingExamSettings({ value, onChange, disabled, locked, scopeL
         <span className="text-sm">最多答题</span><InputNumber aria-label="最多答题次数" style={{ width: 88 }} min={1} max={100} precision={0} disabled={disabled || started || !value.allowRetake} value={value.maxAttempts} onChange={n => change({ maxAttempts: Number(n) || 0 })} /><span>次</span>
         <RuleTip label="答题次数说明">次数包含首次答题，只统计本培训中的考试；关闭重考时最多答题一次。</RuleTip>
       </div>
-      <Checkbox disabled={fixed} checked={value.showResultImmediately} onChange={e => change({ showResultImmediately: !!e.target.checked })}>交卷后可以立即查看答案</Checkbox>
     </>}
   </div>;
 }

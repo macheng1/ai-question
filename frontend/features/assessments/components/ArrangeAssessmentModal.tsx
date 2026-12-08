@@ -35,7 +35,6 @@ export function ArrangeAssessmentModal({
     [shuffle, setShuffle] = useState(true),
     [retake, setRetake] = useState(false),
     [attempts, setAttempts] = useState("1"),
-    [result, setResult] = useState(true),
     [loading, setLoading] = useState(false);
   useEffect(() => {
     if (!visible) return;
@@ -72,7 +71,7 @@ export function ArrangeAssessmentModal({
         maxAttempts: retake ? Math.max(1, Number(attempts) || 1) : 1,
         shuffleQuestions: shuffle,
         shuffleOptions: shuffle,
-        showResultImmediately: result,
+        showResultImmediately: true,
       });
       Toast.success("考试安排成功");
       onClose();
@@ -211,12 +210,6 @@ export function ArrangeAssessmentModal({
                   />
                   <span className="text-xs text-slate-400">次</span>
                 </div>
-                <Checkbox
-                  checked={result}
-                  onChange={(e) => setResult(Boolean(e.target.checked))}
-                >
-                  交卷后可以立即查看答案
-                </Checkbox>
               </div>
             </div>
           </>
