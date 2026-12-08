@@ -11,6 +11,7 @@ public interface TrainingRepository {
   List<String> findOwnSurveyAnswers(@Param("trainingId") long trainingId, @Param("accountId") long accountId, @Param("employeeIdentity") boolean employeeIdentity);
   List<Long> findDraftByRequest(@Param("ownerId") Long ownerId, @Param("requestKey") String requestKey);
   int markDraft(@Param("trainingId") Long trainingId, @Param("draftJson") String draftJson, @Param("requestKey") String requestKey);
+  int updateDraft(@Param("trainingId") long trainingId, @Param("name") String name, @Param("description") String description, @Param("draftJson") String draftJson);
   int publishDraft(@Param("trainingId") Long trainingId);
   List<Integer> countTrainingAttempts(@Param("trainingId") Long trainingId);
   int bumpVersion(@Param("trainingId") Long trainingId);

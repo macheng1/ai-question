@@ -104,6 +104,11 @@ public class TrainingController {
         return service.createWithMaterials(command, videos, materials, materialTimings, auth);
     }
 
+    @PutMapping("/management/trainings/{id}/draft")
+    public ApiResponse<?> updateDraft(@PathVariable long id, @RequestBody TrainingService.SaveTraining command, @RequestHeader(value = "Authorization", required = false) String auth) {
+        return service.updateDraft(id, command, auth);
+    }
+
     @PutMapping("/management/trainings/{id}")
     public ApiResponse<?> update(@PathVariable long id, @RequestBody TrainingService.SaveTraining command, @RequestHeader(value = "Authorization", required = false) String auth) {
         return service.update(id, command, auth);

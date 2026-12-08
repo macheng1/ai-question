@@ -268,9 +268,10 @@ export function TrainingEditor({ id, copyFrom, initialPaperId }: { id?: string; 
     setDraftMaterials(items);
     setDirty(true);
   };
+  const canSaveDraft = !copyFrom && (!id || training.publicationStatus === "DRAFT");
   const save = async (retryFailed = false, asDraft = false) => {
     if (addingRef.current || savingRef.current || busy || loading || error) return;
-    if (asDraft && (id || copyFrom)) return;
+    if (asDraft && !canSaveDraft) return;
     if (asDraft && (!training.name.trim() || materialsBusy)) {
       Toast.error(materialsBusy ? "请等待材料上传完成" : "请输入培训名称"); return;
     }
@@ -324,7 +325,9 @@ export function TrainingEditor({ id, copyFrom, initialPaperId }: { id?: string; 
       setSubmitting(true);
       const payload = { ...training, exam: training.exam ? { ...training.exam, startAt: training.startAt ?? null, endAt: training.endAt ?? null } : undefined };
       let prepared: Training | undefined;
-      if (!training.id && !copyFrom && (draftMaterials.length || asDraft)) {
+      if (asDraft && id) {
+        prepared = await apiClient.put<Training>(`/management/trainings/${id}/draft`, payload);
+      } else if (!training.id && !copyFrom && (draftMaterials.length || asDraft)) {
         const data = new FormData();
         data.append("training", new Blob([JSON.stringify(payload)], { type: "application/json" }));
         for (const item of draftMaterials) {
@@ -707,7 +710,7 @@ export function TrainingEditor({ id, copyFrom, initialPaperId }: { id?: string; 
             <span className="text-sm text-slate-500">第 {step + 1} 步，共 3 步</span>
             <Space wrap>
               {step > 0 && <Button disabled={busy || !!adding} onClick={() => goToStep(step - 1)}>上一步</Button>}
-              {!id && !copyFrom && <Button disabled={busy || !!adding || materialsBusy} onClick={() => void save(false, true)}>保存草稿</Button>}
+              {canSaveDraft && <Button disabled={busy || !!adding || materialsBusy} onClick={() => void save(false, true)}>保存草稿</Button>}
               {step < 2 ? (
                 <Button theme="solid" disabled={busy || !!adding} onClick={() => goToStep(step + 1)}>下一步</Button>
               ) : (

@@ -3,6 +3,9 @@
 <mapper namespace="com.aiquestion.repository.TrainingRepository">
   <select id="findDraftByRequest" resultType="java.lang.Long">SELECT id FROM training WHERE created_by=#{ownerId} AND draft_request_key=#{requestKey}</select>
   <update id="markDraft">UPDATE training SET publication_status='DRAFT',draft_json=#{draftJson},draft_request_key=#{requestKey},audience_type='USERS' WHERE id=#{trainingId}</update>
+  <update id="updateDraft">
+    UPDATE training SET name=#{name}, description=#{description}, draft_json=#{draftJson}, version=version+1 WHERE id=#{trainingId}
+  </update>
   <update id="publishDraft">UPDATE training SET publication_status='PUBLISHED',draft_json=NULL WHERE id=#{trainingId}</update>
   <select id="countTrainingAttempts" resultType="java.lang.Integer">SELECT COUNT(*) FROM assessment_attempt a JOIN training t ON t.assessment_id=a.task_id WHERE t.id=#{trainingId}</select>
   <update id="bumpVersion">UPDATE training SET version=version+1 WHERE id=#{trainingId}</update>

@@ -158,6 +158,10 @@ public class TrainingEndpointService {
         return ApiResponse.ok(service.get(id, uid));
     }
 
+    public ApiResponse<?> updateDraft(long id, TrainingService.SaveTraining command, String auth) {
+        return ApiResponse.ok(service.updateDraft(id, command, user(auth)));
+    }
+
     public ApiResponse<?> update(long id, TrainingService.SaveTraining command, String auth) {
         command.requireSchedule();
         return ApiResponse.ok(service.save(id, command, user(auth)));

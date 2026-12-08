@@ -100,9 +100,7 @@ public class TrainingService {
 
     @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public Map<String, Object> saveDraft(SaveTraining command, long user, String requestKey) {
-        if (command == null || command.name() == null || command.name().isBlank() || command.name().length() > 160
-            || (command.description() != null && command.description().length() > 2000))
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "请填写160字以内的培训名称，简介不能超过2000字");
+        validateDraft(command);
         if (requestKey == null || !requestKey.matches("[a-zA-Z0-9_-]{8,64}"))
             throw new BusinessException(ErrorCode.BAD_REQUEST, "草稿请求标识无效");
         trainingAudienceService.lockAllocationOwner(user);
@@ -116,6 +114,25 @@ public class TrainingService {
         persistence.insertTraining(command.name().trim(), Objects.toString(command.description(), ""), false, "[]", user, generated);
         persistence.markDraft(generated.getId(), encode(command), requestKey);
         return get(generated.getId(), user);
+    }
+
+    private void validateDraft(SaveTraining command) {
+        if (command == null || command.name() == null || command.name().isBlank() || command.name().length() > 160
+            || (command.description() != null && command.description().length() > 2000))
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "请填写160字以内的培训名称，简介不能超过2000字");
+    }
+
+    @Transactional
+    public Map<String, Object> updateDraft(long id, SaveTraining command, long user) {
+        validateDraft(command);
+        var current = row(id, true);
+        owner(current, user);
+        if (!draft(current))
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "培训已发布，无法保存为草稿");
+        if (!Objects.equals(command.version(), ((Number) current.get("version")).intValue()))
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "草稿已被修改，请刷新后重试");
+        persistence.updateDraft(id, command.name().trim(), Objects.toString(command.description(), ""), encode(command));
+        return get(id, user);
     }
 
     private Map<String, Object> view(Map<String, Object> row) {

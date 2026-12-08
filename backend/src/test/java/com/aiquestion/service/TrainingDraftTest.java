@@ -27,6 +27,23 @@ class TrainingDraftTest {
     assertThrows(BusinessException.class,()->service.saveDraft(incomplete(" "),2L,"draft-request"));
     verifyNoInteractions(repo);
   }
+  @Test void editingAnIncompleteDraftUpdatesTheOriginalWithoutPublishing() {
+    when(repo.findById(7L,true)).thenReturn(List.of(Map.of("created_by",2L,"publication_status","DRAFT","version",1)));
+    doReturn(Map.of("id",7L,"publicationStatus","DRAFT")).when(service).get(7L,2L);
+    assertEquals("DRAFT",service.updateDraft(7L,incomplete("修改后"),2L).get("publicationStatus"));
+    verify(repo).updateDraft(eq(7L),eq("修改后"),eq("说明"),anyString());
+    verify(repo,never()).publishDraft(anyLong());
+    verifyNoInteractions(audience,exams);
+  }
+  @Test void draftUpdateRejectsPublishedStaleAndForeignRecords() {
+    for (var row : List.of(Map.<String,Object>of("created_by",2L,"publication_status","PUBLISHED","version",1),
+        Map.<String,Object>of("created_by",2L,"publication_status","DRAFT","version",2),
+        Map.<String,Object>of("created_by",3L,"publication_status","DRAFT","version",1))) {
+      when(repo.findById(7L,true)).thenReturn(List.of(row));
+      assertThrows(BusinessException.class,()->service.updateDraft(7L,incomplete("修改后"),2L));
+    }
+    verify(repo,never()).updateDraft(anyLong(),anyString(),anyString(),anyString());
+  }
   @Test void draftCannotBeEnded() {
     when(repo.findById(7L,false)).thenReturn(List.of(Map.of("created_by",2L,"publication_status","DRAFT")));
     assertThrows(BusinessException.class,()->service.endTraining(7L,2L));
