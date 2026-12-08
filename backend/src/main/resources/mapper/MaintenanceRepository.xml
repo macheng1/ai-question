@@ -24,11 +24,13 @@
   JOIN assessment_attempt a ON a.participant_id=p.id AND a.task_id=f.task_id
   JOIN assessment_task t ON t.id=f.task_id
   WHERE f.pass_rank=1 AND a.id&gt;f.id AND a.started_at&gt;=f.result_at AND a.status IN ('SUBMITTED','IN_PROGRESS','PENDING_REVIEW')
-    <if test="!ids.isEmpty()">AND a.status='SUBMITTED'</if>
     AND a.id&gt;#{afterId}
     <if test="!ids.isEmpty()">AND a.id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach></if>
   ORDER BY a.id
-  <if test="ids.isEmpty()">LIMIT 51</if>
+  <choose>
+    <when test="ids.isEmpty()">LIMIT 51</when>
+    <otherwise>FOR UPDATE OF a</otherwise>
+  </choose>
 </select>
 <update id="refreshAttemptCounts">
   UPDATE assessment_participant p SET attempt_count=(SELECT COUNT(*) FROM assessment_attempt a WHERE a.participant_id=p.id)
