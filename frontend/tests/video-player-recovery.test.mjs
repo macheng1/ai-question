@@ -27,14 +27,14 @@ async function harness(options={}) {
    renderedSrc=props.src;props.ref.current=media;
  }return {type,props};};
  const react={useState(value){const i=cursor++;slots[i]??={value};return [slots[i].value,v=>{slots[i].value=typeof v==='function'?v(slots[i].value):v;}];},useRef(value){const i=cursor++;slots[i]??={current:value};return slots[i];},useEffect(fn,deps){const i=cursor++;const prev=slots[i];if(!prev||deps.some((d,j)=>d!==prev.deps[j])){effects.push(()=>{prev?.cleanup?.();slots[i]={deps,cleanup:fn()};});}}};
- const mocks={react,'../player-error':{reportPlayerError:options.report??(async()=>{}),reportPlayerStall:options.reportStall??(async()=>{})},'react/jsx-runtime':{jsx,jsxs:jsx},'next/navigation':{useRouter:()=>({push(){}})},'@/lib/duration':{formatDuration:String},'@/features/auth/learner-session':{confirmLearner:async()=>{}},'../progress-navigation':{registerProgressSaver:()=>()=>{},flushActiveProgress:async()=>{}},'../progress-queue':{createProgressQueue},'../video-progress':{...progress,retryVideoSave:(send,o)=>progress.retryVideoSave(send,{...o,wait:async()=>{}})},'../progress-transport':{nextProgressRequestId:()=>String(++request),saveLearningProgress:async(path,p)=>{writes.push(p);return options.send?options.send(p):{positionSeconds:p.position,completed:p.completed};}},'../video-playback':{videoPlaybackUrl:async()=>`video-${++ticket}`},'@/lib/api/client':{apiClient:{post:async(path,body)=>{assert.deepEqual(body,identity);assert.equal(path,expectedPath);return {token:'token',videos:[{id:1,title:'one',positionSeconds:20,completed:false}],trainings:[]};}}}};
+ const mocks={react,'../player-error':{reportPlayerError:options.report??(async()=>{}),reportPlayerStall:options.reportStall??(async()=>{})},'react/jsx-runtime':{jsx,jsxs:jsx},'next/navigation':{useRouter:()=>({push(){}})},'@/lib/duration':{formatDuration:String},'@/features/auth/learner-session':{confirmLearner:async()=>{}},'../progress-navigation':{registerProgressSaver:()=>()=>{},flushActiveProgress:async()=>{}},'../progress-queue':{createProgressQueue},'../video-progress':{...progress,retryVideoSave:(send,o)=>progress.retryVideoSave(send,{...o,wait:async()=>{}})},'../progress-transport':{nextProgressRequestId:()=>String(++request),saveLearningProgress:async(path,p)=>{writes.push(p);return options.send?options.send(p):{positionSeconds:p.position,completed:p.completed};}},'../video-playback':{videoPlaybackUrl:options.playbackUrl??(async()=>`video-${++ticket}`)},'@/lib/api/client':{apiClient:{post:async(path,body)=>{assert.deepEqual(body,identity);assert.equal(path,expectedPath);return {token:'token',videos:[{id:1,title:'one',positionSeconds:20,completed:false}],trainings:[]};}}}};
  const semi=new Proxy({Layout:{Content:'Content'},Typography:{Title:'Title'},Toast:{error:m=>toasts.push(m),warning:m=>toasts.push(m),info:m=>toasts.push(m)}},{get:(o,k)=>o[k]??k});
- const module={exports:{}};
- new Function('require','module','exports','performance','document','window',code)(id=>id==='@douyinfe/semi-ui'?semi:id==='@douyinfe/semi-icons'?new Proxy({},{get:(_,k)=>k}):mocks[id]??(()=>{throw Error(id);})(),module,module.exports,{now:()=>now},doc,win);
- const session=options.reviewTrainingId?{}:await module.exports.loadExamLearning(options.examId??'6',' '+identity.name,identity.phone+' ');
+ const componentModule={exports:{}};
+ new Function('require','module','exports','performance','document','window',code)(id=>id==='@douyinfe/semi-ui'?semi:id==='@douyinfe/semi-icons'?new Proxy({},{get:(_,k)=>k}):mocks[id]??(()=>{throw Error(id);})(),componentModule,componentModule.exports,{now:()=>now},doc,win);
+ const session=options.reviewTrainingId?{}:await componentModule.exports.loadExamLearning(options.examId??'6',' '+identity.name,identity.phone+' ');
  const props={reviewTrainingId:options.reviewTrainingId,examId:options.examId??'6',data:{...session,token:'token',videos:[{id:1,title:'one',positionSeconds:10,completed:false},{id:2,title:'two',positionSeconds:0,completed:false}],trainings:[]},onProgress:v=>updates.push(v),onBack(){},onContinue(){},starting:false};
  const settle=async()=>{for(let i=0;i<30;i++)await Promise.resolve();};
- const render=async()=>{cursor=0;tree=module.exports.ExamTrainingVideos(props);while(effects.length)effects.shift()();await settle();};
+ const render=async()=>{cursor=0;tree=componentModule.exports.ExamTrainingVideos(props);while(effects.length)effects.shift()();await settle();};
  const text=n=>n==null||typeof n==='boolean'?'':Array.isArray(n)?n.map(text).join(''):typeof n==='object'?(text(n.props?.description)+text(n.props?.children)):String(n);
  const find=(n,label)=>{if(!n||typeof n!=='object')return; if(Array.isArray(n)){for(const x of n){const r=find(x,label);if(r)return r;}}else{if(n.type==='Button'&&text(n)===label)return n;return find(n.props?.children,label);}};
  await render();await render();await render();
@@ -143,7 +143,8 @@ test('repeated media errors report once and do not change progress',async()=>{
 
 for(const examId of ['6','-8']) test(`learner can reload a buffering video with the confirmed identity and resume (entry ${examId})`,async()=>{
  const h=await harness({examId});
- h.media.dispatchEvent(new Event('waiting'));
+ assert.doesNotMatch(h.text(), /重新加载视频/);
+ h.media.dispatchEvent(new Event('error'));
  await h.click('重新加载视频');
  await h.render();
  assert.equal(h.media.currentTime,20);
@@ -198,7 +199,7 @@ for(const automatic of [false,true]) {
    if(automatic){
     await h.media.play();h.media.dispatchEvent(new Event('waiting'));t.mock.timers.tick(10_000);
     await h.settle();await h.render();await h.render();await h.render();
-   }else await h.click('重新加载视频');
+   }else {h.media.dispatchEvent(new Event('error'));await h.click('重新加载视频');}
    assert.equal(h.media.readyState,0);
    h.media.readyState=1;h.media.dispatchEvent(new Event('loadedmetadata'));
    assert.equal(h.media.currentTime,74.5);
@@ -209,3 +210,64 @@ for(const automatic of [false,true]) {
   }finally{h.dispose();}
  });
 }
+
+test('play after a blocked save reloads and resumes from the server position', async () => {
+  let fail = false;
+  const h = await harness({ examId: '-9', send: async p => {
+    if (fail && p.position === 14) throw Object.assign(Error('invalid'), { status: 400 });
+    return { positionSeconds: p.position, completed: false };
+  } });
+  try {
+    await h.media.play(); await h.settle();
+    fail = true;
+    h.time(4000); h.media.currentTime = 14;
+    h.media.dispatchEvent(new Event('timeupdate')); await h.settle();
+    assert.equal(h.media.paused, true);
+    await h.media.play(); await h.settle();
+    await h.render(); await h.render(); await h.render();
+    assert.equal(h.media.currentTime, 20);
+    assert.equal(h.media.paused, false);
+    assert.equal(h.updates.at(-1).completed, false);
+  } finally { h.dispose(); }
+});
+
+for (const background of [false, true]) test(`play retries the failed batch before reload (background switch: ${background})`, async () => {
+  let fail = false, release;
+  const h = await harness({ send: async p => {
+    if (fail) throw Object.assign(Error('offline'), {status: 400});
+    if (p.position === 14) await new Promise(resolve => { release = resolve; });
+    return {positionSeconds: p.position, completed: false};
+  }});
+  try {
+    await h.media.play(); await h.settle();
+    fail = true; h.time(4000); h.media.currentTime = 14;
+    h.media.dispatchEvent(new Event('timeupdate')); await h.settle();
+    const batch = h.writes.at(-1);
+    fail = false; await h.media.play(); await h.settle();
+    assert.equal(h.writes.at(-1).requestId, batch.requestId);
+    if (background) for (const state of ['hidden', 'visible']) {
+      h.doc.visibilityState = state; h.doc.dispatchEvent(new Event('visibilitychange'));
+    }
+    // The queue can also send the zero-advance playback refresh after the retry.
+    for (let i = 0; i < 2; i++) { release(); await h.settle(); }
+    await h.render(); await h.render();
+    assert.equal(h.media.currentTime, 14);
+    assert.equal(h.media.paused, background);
+    assert.doesNotMatch(h.text(), /重新加载视频/);
+  } finally { h.dispose(); }
+});
+
+test('missing playback URL leaves a reload button until the video loads', async () => {
+  let available = false;
+  const h = await harness({ playbackUrl: async () => {
+    if (!available) throw Error('视频地址暂不可用');
+    return 'recovered-video';
+  } });
+  try {
+    assert.match(h.text(), /重新加载视频/);
+    available = true;
+    await h.click('重新加载视频'); await h.render();
+    assert.doesNotMatch(h.text(), /重新加载视频/);
+    assert.equal(h.media.currentTime, 10);
+  } finally { h.dispose(); }
+});

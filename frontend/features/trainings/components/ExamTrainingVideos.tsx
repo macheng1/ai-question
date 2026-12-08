@@ -39,15 +39,17 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
   const leavingRef = useRef(false);
   const [videos, setVideos] = useState(data.videos);
   const [selectedId, setSelectedId] = useState(data.videos.find(v => !v.optional && !v.completed)?.id ?? data.videos[0]?.id);
-  const [source, setSource] = useState<{ videoId: number; url: string }>();
-  const src = source && source.videoId === selectedId ? source.url : "";
+  const [retry, setRetry] = useState(0);
+  const [source, setSource] = useState<{ videoId: number; url: string; retry: number }>();
+  const src = source && source.videoId === selectedId && source.retry === retry ? source.url : "";
   const [error, setError] = useState("");
   const [saveError, setSaveError] = useState("");
   const [notice, setNotice] = useState("");
   const [recovering, setRecovering] = useState(false);
   const [learningToken, setLearningToken] = useState(data.token);
-  const recover = useRef<(() => Promise<void>) | null>(null);
-  const [retry, setRetry] = useState(0);
+  const recover = useRef<((resumeEpoch?: number) => Promise<void>) | null>(null);
+  const backgroundEpoch = useRef(0);
+  const resumeAfterReload = useRef<number | undefined>(undefined);
   const [saving, setSaving] = useState(false);
   const player = useRef<HTMLVideoElement>(null);
   const retrySave = useRef<(() => Promise<void>) | null>(null);
@@ -99,9 +101,18 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
   }
 
   useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") backgroundEpoch.current++;
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
+
+  useEffect(() => {
     autoStallReloads.current = 0;
     reviewResume.current = null;
-  }, [selectedId, reviewTrainingId]);
+    resumeAfterReload.current = undefined;
+  }, [selectedId, reviewTrainingId, examId]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -109,7 +120,7 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
     if (!selectedId) return;
     const base = reviewTrainingId ? `/learner/trainings/${reviewTrainingId}/review` : learningBase(examId);
     videoPlaybackUrl(`${base}/videos/${selectedId}`, selectedId, controller.signal, reviewTrainingId ? undefined : learningToken)
-      .then(url => { if (!controller.signal.aborted) setSource({ videoId: selectedId, url }); })
+      .then(url => { if (!controller.signal.aborted) setSource({ videoId: selectedId, url, retry }); })
       .catch(e => { if (!controller.signal.aborted) setError(e.message || "视频加载失败，请重试"); });
     return () => controller.abort();
   }, [examId, selectedId, learningToken, retry, reviewTrainingId]);
@@ -166,7 +177,7 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
       };
       const onStalled = () => watchStall(true);
       const onWaiting = () => watchStall(false);
-      const onResume = () => { clearStallWatch(); clearStallBadge(); };
+      const onResume = () => { clearStallWatch(); clearStallBadge(); if (!element.error) setError(""); };
       const onCanPlay = () => { clearStallWatch(); stallNotified = false; };
       const onPause = () => { clearStallWatch(); if (element.readyState >= 2) clearStallBadge(); };
       const onTimeUpdate = () => {
@@ -235,7 +246,7 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
     retrySave.current = () => persist(element.ended);
     // Re-read authoritative state only after every old write has settled. The new
     // player gets a fresh queue; a permanently rejected batch cannot trap recovery.
-    recover.current = async () => {
+    recover.current = async (resumeEpoch) => {
       if (synchronizing) return;
       synchronizing = true; setRecovering(true); element.pause();
       try {
@@ -248,6 +259,7 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
         setVideos(old => old.map(v => fresh.videos.find(x => x.id === v.id) || v));
         onProgress?.(current);
         blocked = true;
+        resumeAfterReload.current = resumeEpoch;
         setLearningToken(fresh.token); setSaveError(""); setRetry(n => n + 1);
       } catch (e) {
         if (alive) setSaveError(e instanceof Error ? e.message : "同步失败，请重试");
@@ -258,7 +270,14 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
       tracker.reset(confirmed, performance.now());
       element.currentTime = Math.min(confirmed, element.duration);
       if (!element.paused) tracker.start(element.currentTime, performance.now());
-      void persist().catch(() => {});
+      const resume = resumeAfterReload.current;
+      resumeAfterReload.current = undefined;
+      void persist().then(async () => {
+        if (resume !== backgroundEpoch.current || !alive || blocked || synchronizing || leavingRef.current || document.visibilityState === "hidden") return;
+        synchronizedPlay = true;
+        try { await element.play(); }
+        catch { if (alive) setNotice("视频已重新加载，请点击继续播放。"); }
+      }).catch(() => {});
     };
     const seek = () => {
       const target = tracker.seek(element.currentTime, performance.now(), savedComplete);
@@ -299,11 +318,13 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
       if (!blocked && !synchronizing) void persist(element.ended).catch(() => {});
     };
     const play = () => {
-      if (blocked || synchronizing) { element.pause(); return; }
+      if (synchronizing || leavingRef.current) { element.pause(); return; }
       if (synchronizedPlay) { synchronizedPlay = false; setNotice(""); return; }
       if (playbackSync) { element.pause(); return; }
       // Do not play while the zero-advance refresh is in flight: its delayed arrival
       // must not erase time already watched before the server establishes the new window.
+      const retryingBlockedSave = blocked;
+      const playEpoch = backgroundEpoch.current;
       playbackSync = true;
       element.pause();
       tracker.stop(element.currentTime, performance.now());
@@ -312,7 +333,7 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
         try {
           await persist();
           if (!alive || blocked || synchronizing || leavingRef.current) return;
-          if (document.visibilityState === "hidden") {
+          if (playEpoch !== backgroundEpoch.current || document.visibilityState === "hidden") {
             setNotice("页面进入后台，视频已暂停。返回后点击继续播放。");
             return;
           }
@@ -323,11 +344,15 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
           catch {
             if (alive && !leavingRef.current && synchronizedPlay) setNotice("进度已同步，请点击继续播放。");
           }
-        } catch { /* persist already pauses and exposes retry/synchronization actions. */ }
+        } catch {
+          if (retryingBlockedSave && alive && !leavingRef.current && !synchronizing) {
+            await recover.current?.(playEpoch);
+          }
+        }
         finally { playbackSync = false; }
       })();
     };
-    const playing = () => { clearStallWatch(); clearStallBadge(); if (!playbackSync && !element.paused) tracker.start(element.currentTime, performance.now()); };
+    const playing = () => { clearStallWatch(); clearStallBadge(); if (!element.error) setError(""); if (!playbackSync && !element.paused) tracker.start(element.currentTime, performance.now()); };
     const waiting = () => { tracker.stop(element.currentTime, performance.now()); watchStall(false); };
     // A stalled download can still play buffered frames. Only waiting stops the playback clock.
     const stalled = () => watchStall(true);
@@ -363,11 +388,11 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
   return <Layout.Content>
     <div className="h5-content">
       {src ? <VideoPlayer key={src} ref={player} src={src} width="100%" height="auto" style={{ aspectRatio: "16 / 9", borderRadius: 15, overflow: "hidden" }} autoPlay={false} clickToPlay defaultPlaybackRate={1} muted={false} playbackRateList={[{ label: "1.0x", value: 1 }]} theme="dark" volume={80} controlsList={["play", "time", "volume", "fullscreen"]} /> : !error && <div className="flex flex-col items-center justify-center gap-3 rounded-xl bg-slate-100" style={{ aspectRatio: "16 / 9" }}><Spin size="large" /><p className="text-sm text-slate-500">正在加载视频…</p></div>}
-      {video && <div className="mt-2 flex justify-end">
+      {video && error && <div className="mt-2 flex justify-end">
         <Button size="small" loading={recovering} disabled={saving || starting || leaving || recovering}
           onClick={() => {
             if (reviewTrainingId) reloadReviewVideo();
-            else if (!src) setRetry(n => n + 1);
+            else if (!src) { resumeAfterReload.current = undefined; setRetry(n => n + 1); }
             else return recover.current?.();
           }}>重新加载视频</Button>
       </div>}
