@@ -20,7 +20,7 @@ function size(bytes: number) {
     : `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
 }
 
-export function VideoUploadStatus({ row }: { row: VideoUploadRow }) {
+export function VideoUploadStatus({ row }: { row: Omit<VideoUploadRow, "file"> & { file: Pick<File, "name" | "size"> } }) {
   const percent = row.phase === "ready" ? 100 : Math.min(99, Math.floor(100 * (row.confirmedBytes ?? 0) / row.file.size));
   const status = {
     waiting: "等待上传",

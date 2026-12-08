@@ -1,17 +1,17 @@
 "use client";
 import { DiagnosticVideoPlayer } from "./DiagnosticVideoPlayer";
-import type { FileItem } from "@douyinfe/semi-ui/lib/es/upload";
+import { VideoUploadStatus, type VideoUploadRow } from "./TrainingVideoUploadDialog";
 import { useEffect, useState } from "react";
 import { videoPlaybackUrl } from "../video-playback";
 import { apiClient } from "@/lib/api/client";
-import { Button, Layout, Modal, Spin, Toast, Upload } from "@douyinfe/semi-ui";
+import { Button, Layout, Modal, Space, Spin, Toast, Upload } from "@douyinfe/semi-ui";
 import { forgetExpiredUploads, prepareDraftVideo } from "../video-upload";
 type Video = { id: number; title: string };
 export function TrainingVideos({ id, readOnly = false }: { id: number; readOnly?: boolean }) {
   const [videos, setVideos] = useState<Video[]>([]);
   const [busy, setBusy] = useState(false);
-  const [uploadFiles, setUploadFiles] = useState<FileItem[]>([]);
-  const [uploadStatus, setUploadStatus] = useState("");
+  const [pending, setPending] = useState<VideoUploadRow[]>([]);
+  const [completed, setCompleted] = useState<Record<number, Pick<File, "name" | "size">>>({});
   const [error, setError] = useState("");
   const [preview, setPreview] = useState<Video | null>(null);
   const [previewUrl, setPreviewUrl] = useState("");
@@ -43,44 +43,70 @@ export function TrainingVideos({ id, readOnly = false }: { id: number; readOnly?
     setBusy(true); try { await apiClient.delete(`/management/trainings/${id}/videos/${video.id}`); await load(); Toast.success("视频已删除"); }
     catch (e) { Toast.error(e instanceof Error ? e.message : "删除失败"); } finally { setBusy(false); }
   }});
+  const upload = async (file: File) => {
+    setBusy(true);
+    const update = (row: VideoUploadRow) => setPending(rows => rows.some(item => item.file === file)
+      ? rows.map(item => item.file === file ? row : item) : [...rows, row]);
+    update({ file, phase: "waiting", uploadedBytes: 0 });
+    try {
+      const descriptor = await prepareDraftVideo(file, progress => update({
+        ...progress, file, phase: progress.phase === "ready" ? "storing" : progress.phase,
+      }));
+      const form = new FormData();
+      form.append("file", descriptor);
+      const saved = await apiClient.post<{ videos: Video[] }>(`/management/trainings/${id}/videos`, form, { timeout: 0 });
+      const added = saved.videos.filter(video => !videos.some(previous => previous.id === video.id) && video.title === descriptor.name);
+      if (added.length === 1) {
+        setCompleted(previous => ({ ...previous, [added[0].id]: { name: file.name, size: file.size } }));
+      }
+      setVideos(saved.videos);
+      setPending(rows => rows.filter(row => row.file !== file));
+      setError("");
+      Toast.success("视频已上传");
+      return true;
+    } catch (error) {
+      forgetExpiredUploads(error, [file]);
+      const message = error instanceof Error ? error.message : "上传失败";
+      update({ file, phase: "failed", uploadedBytes: 0, message });
+      Toast.error(message);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
   return <Layout.Content className="flex flex-col gap-3"><p className="text-sm">上传 MP4 / WebM 视频，建议使用 720p 分辨率，以获得更流畅的播放体验。上传、排序和删除立即生效。</p>
     {error && <p role="alert" className="text-red-600">{error}<Button theme="borderless" onClick={() => load().catch(e => setError(e.message))}>重试</Button></p>}
-    <ul className="divide-y divide-slate-100">{videos.map((v, i) => <li key={v.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><span className="break-all">{i + 1}. {v.title}</span><span className="flex gap-3"><Button onClick={() => setPreview(v)}>预览</Button><Button disabled={readOnly || busy || i === 0} onClick={() => move(i, -1)}>上移</Button><Button disabled={readOnly || busy || i === videos.length - 1} onClick={() => move(i, 1)}>下移</Button><Button disabled={readOnly || busy} type="danger" onClick={() => remove(v)}>删除</Button></span></li>)}</ul>
-    {!videos.length && !uploadFiles.length && !error && <p className="text-slate-500">暂无视频。</p>}
-    <Upload aria-label="上传培训视频" disabled={readOnly || busy} accept=".mp4,.webm"
-      fileList={uploadFiles} showClear={false} showRetry={!busy && !readOnly}
-      beforeRemove={() => !busy} onChange={({ fileList }) => setUploadFiles(fileList.filter(file => file.status !== "success"))}
-      beforeUpload={({ file }) => {
-        return true;
-      }}
-      customRequest={async ({ fileInstance, onProgress, onSuccess, onError }) => {
-        setBusy(true);
-        try {
-          const descriptor = await prepareDraftVideo(fileInstance, ({ phase, totalBytes, confirmedBytes = 0, waitingForStorage }) => {
-            onProgress({ total: totalBytes, loaded: phase === "uploading" ? confirmedBytes : totalBytes });
-            if (phase === "uploading") setUploadStatus(`${waitingForStorage ? "正在上传，等待服务器响应 ·" : "正在上传"} ${Math.floor(confirmedBytes / totalBytes * 100)}%`);
-            if (phase === "storing") setUploadStatus("正在完成上传…");
-            if (phase === "ready") setUploadStatus("上传完成，正在保存到培训…");
-          });
-          const form = new FormData();
-          form.append("file", descriptor);
-          const saved = await apiClient.post<{ videos: Video[] }>(`/management/trainings/${id}/videos`, form, { timeout: 0 });
-          setVideos(saved.videos);
-          setError("");
-          onSuccess({});
-          Toast.success("视频已上传");
-        } catch (error) {
-          forgetExpiredUploads(error, [fileInstance]);
-          onError({});
-          Toast.error(error instanceof Error ? error.message : "上传失败");
-        } finally {
-          setBusy(false);
-          setUploadStatus("");
+    <ul className="divide-y divide-slate-100">
+      {videos.map((v, i) => <li key={v.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+        <span className="break-all">{i + 1}. {v.title}</span>
+        {completed[v.id] && <VideoUploadStatus row={{ file: completed[v.id], phase: "ready", uploadedBytes: completed[v.id].size }} />}
+        <Space>
+          <Button theme="borderless" onClick={() => setPreview(v)}>预览</Button>
+          <Button disabled={readOnly || busy || i === 0} onClick={() => move(i, -1)}>上移</Button>
+          <Button disabled={readOnly || busy || i === videos.length - 1} onClick={() => move(i, 1)}>下移</Button>
+          <Button disabled={readOnly || busy} theme="borderless" type="danger" onClick={() => remove(v)}>删除</Button>
+        </Space>
+      </li>)}
+      {pending.map((row, i) => <li key={i} className="flex flex-wrap items-center justify-between gap-3 py-3">
+        <span className="break-all">{videos.length + i + 1}. {row.file.name}</span>
+        <div><VideoUploadStatus row={row} />
+          {row.phase === "failed" && <Button disabled={busy || readOnly} onClick={() => void upload(row.file)}>重试上传</Button>}
+        </div>
+        <Button theme="borderless" type="danger" disabled={row.phase !== "failed" || busy || readOnly}
+          onClick={() => setPending(rows => rows.filter(item => item.file !== row.file))}>删除</Button>
+      </li>)}
+    </ul>
+    {!videos.length && !pending.length && !error && <p className="text-slate-500">暂无视频。</p>}
+    <Upload aria-label="上传培训视频" disabled={readOnly || busy} accept=".mp4,.webm" fileList={[]} showUploadList={false}
+      customRequest={async ({ fileInstance, onSuccess, onError }) => {
+        if (!fileInstance.size || !/\.(mp4|webm)$/i.test(fileInstance.name)) {
+          Toast.error("请选择有效的视频文件"); onError({}); return;
         }
+        if (await upload(fileInstance)) onSuccess({});
+        else onError({});
       }}>
       <Button disabled={readOnly || busy}>上传培训视频</Button>
     </Upload>
-    {uploadStatus && <p role="status" className="text-sm">{uploadStatus}</p>}
     <Modal centered bodyStyle={{ maxHeight: "calc(100dvh - 240px)", overflowY: "auto" }} title={preview ? `视频预览：${preview.title}` : "视频预览"} visible={!!preview} onCancel={() => setPreview(null)} footer={null} style={{ width: "min(900px, 94vw)" }}>
       {preview && <div className="flex flex-col gap-3">
         {previewLoading && <div role="status" className="flex items-center gap-2 py-10"><Spin />正在加载视频…</div>}
