@@ -678,6 +678,37 @@ class MyBatisMigrationIntegrationTest {
     assertTrue(assessmentRoster.roster(exam).stream().allMatch(row -> Boolean.TRUE.equals(row.get("submitted"))));
   }
 
+  @Test void incompleteRosterTracksEachAssignedTrainingThroughCompletion() throws Exception {
+    long exam = createExam(), question = examQuestion(exam);
+    long withExam = createTraining(exam, false), learningOnly = createTraining(null, false);
+    assertEquals(Map.of(withExam, "NOT_STARTED", learningOnly, "NOT_STARTED"), incompleteTrainingStatuses());
+
+    learning.learning(-learningOnly, "测试学员", phone);
+    assertEquals(Map.of(withExam, "NOT_STARTED", learningOnly, "IN_PROGRESS"), incompleteTrainingStatuses());
+    learning.requireComplete(-learningOnly, "测试学员", phone);
+    assertEquals(Map.of(withExam, "NOT_STARTED"), incompleteTrainingStatuses());
+
+    learning.learning(exam, "测试学员", phone);
+    learning.requireComplete(exam, "测试学员", phone);
+    assertEquals(Map.of(withExam, "IN_PROGRESS"), incompleteTrainingStatuses());
+    long attempt = startAttempt(exam, "测试学员", phone);
+    assertEquals(Map.of(withExam, "IN_PROGRESS"), incompleteTrainingStatuses());
+    publicExams.answer(attempt, question, new com.aiquestion.controller.PublicExamController.AnswerCommand("A"));
+    assertEquals(true, publicExams.submit(attempt).data().get("passed"));
+    assertTrue(incompleteTrainingStatuses().isEmpty());
+  }
+
+  private Map<Long, String> incompleteTrainingStatuses() throws Exception {
+    var response = mvc.perform(get("/management/dashboard").header("Authorization", authorization)
+        .param("tab", "incomplete").param("employeeId", Long.toString(employee)))
+        .andExpect(status().isOk()).andReturn();
+    var data = json.readTree(response.getResponse().getContentAsString()).path("data");
+    var statuses = new HashMap<Long, String>();
+    for (var row : data.path("rows")) statuses.put(row.path("trainingId").asLong(), row.path("status").asText());
+    assertEquals(statuses.size(), data.path("total").asInt());
+    return statuses;
+  }
+
   @Test void dashboardLearnerFilterScopesCountsRowsOptionsAndExports() throws Exception {
     long first = createTraining(null, false);
     long otherDepartment = insert("INSERT INTO organization_department(created_by,name) VALUES(?,'Other department')", owner);

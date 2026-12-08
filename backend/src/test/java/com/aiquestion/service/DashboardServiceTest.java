@@ -161,6 +161,9 @@ class DashboardServiceTest {
     rows.add(unfinished);
     var notStarted = row();
     notStarted.remove("sessionId");
+    notStarted.put("employeeId", 5L);
+    notStarted.put("completedUnits", 0L);
+    notStarted.put("studiedSeconds", 0);
     rows.add(notStarted);
     when(repo.rows(eq(7L), any())).thenReturn(rows);
     when(repo.trainings(eq(7L), any())).thenReturn(List.of());
@@ -245,6 +248,9 @@ class DashboardServiceTest {
     rows.add(row());
     var notStarted = row();
     notStarted.remove("sessionId");
+    notStarted.put("employeeId", 5L);
+    notStarted.put("completedUnits", 0L);
+    notStarted.put("studiedSeconds", 0);
     rows.add(notStarted);
     for (int i = 0; i < 12; i++) {
       var pending = row();
@@ -254,16 +260,20 @@ class DashboardServiceTest {
     when(repo.rows(eq(1L), any())).thenReturn(rows);
     var service = new DashboardService(repo);
     var page = service.load(1, null, null, 2L, null, null, "incomplete", "ALL", 1, 10);
-    assertEquals(12, page.total());
+    assertEquals(13, page.total());
+    assertEquals("NOT_STARTED", page.rows().get(0).get("status"));
+    var logs = service.exportLogs(1, null, null, 2L, null, null, "ALL");
+    assertTrue(logs.stream().noneMatch(row -> Long.valueOf(5).equals(row.get("employeeId"))));
     assertEquals(10, page.rows().size());
     var exported = service.exportRoster(1, null, null, 2L, null, null, "ALL");
     try (var book = new org.apache.poi.xssf.usermodel.XSSFWorkbook(
         new java.io.ByteArrayInputStream(DashboardLogExporter.writeRoster(exported)))) {
       var sheet = book.getSheetAt(0);
-      assertEquals(12, sheet.getLastRowNum());
+      assertEquals(13, sheet.getLastRowNum());
+      assertEquals("未开始", sheet.getRow(1).getCell(4).getStringCellValue());
       assertEquals("进行中", sheet.getRow(12).getCell(4).getStringCellValue());
     }
-    assertEquals(1, service.exportRoster(1, null, null, 2L, null, null, "COMPLETED").size());
+    assertTrue(service.exportRoster(1, null, null, 2L, null, null, "COMPLETED").isEmpty());
   }
 
   private Map<String, Object> row() {

@@ -237,7 +237,7 @@ public class DashboardService {
               .filter(
                   row ->
                       switch (tab) {
-                        case "incomplete" -> ("COMPLETED".equals(status) ? "COMPLETED" : "IN_PROGRESS").equals(row.get("status"));
+                        case "incomplete" -> !Boolean.TRUE.equals(row.get("completed"));
                         case "exams" -> row.get("assessmentId") != null;
                         case "logs" -> row.get("sessionId") != null;
                         default -> true;

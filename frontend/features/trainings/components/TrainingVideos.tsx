@@ -1,4 +1,5 @@
 "use client";
+import styles from "./TrainingVideoList.module.css";
 import { DiagnosticVideoPlayer } from "./DiagnosticVideoPlayer";
 import { VideoUploadStatus, type VideoUploadRow } from "./TrainingVideoUploadDialog";
 import { useEffect, useState } from "react";
@@ -76,23 +77,23 @@ export function TrainingVideos({ id, readOnly = false }: { id: number; readOnly?
   };
   return <Layout.Content className="flex flex-col gap-3"><p className="text-sm">上传 MP4 / WebM 视频，建议使用 720p 分辨率，以获得更流畅的播放体验。上传、排序和删除立即生效。</p>
     {error && <p role="alert" className="text-red-600">{error}<Button theme="borderless" onClick={() => load().catch(e => setError(e.message))}>重试</Button></p>}
-    <ul className="divide-y divide-slate-100">
-      {videos.map((v, i) => <li key={v.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+    <ul className={`${styles.list} divide-y divide-slate-100`}>
+      {videos.map((v, i) => <li key={v.id} className={styles.row}>
         <span className="break-all">{i + 1}. {v.title}</span>
         {completed[v.id] && <VideoUploadStatus row={{ file: completed[v.id], phase: "ready", uploadedBytes: completed[v.id].size }} />}
-        <Space>
+        <Space wrap className={styles.actions}>
           <Button theme="borderless" onClick={() => setPreview(v)}>预览</Button>
           <Button disabled={readOnly || busy || i === 0} onClick={() => move(i, -1)}>上移</Button>
           <Button disabled={readOnly || busy || i === videos.length - 1} onClick={() => move(i, 1)}>下移</Button>
           <Button disabled={readOnly || busy} theme="borderless" type="danger" onClick={() => remove(v)}>删除</Button>
         </Space>
       </li>)}
-      {pending.map((row, i) => <li key={i} className="flex flex-wrap items-center justify-between gap-3 py-3">
+      {pending.map((row, i) => <li key={i} className={styles.row}>
         <span className="break-all">{videos.length + i + 1}. {row.file.name}</span>
         <div><VideoUploadStatus row={row} />
           {row.phase === "failed" && <Button disabled={busy || readOnly} onClick={() => void upload(row.file)}>重试上传</Button>}
         </div>
-        <Button theme="borderless" type="danger" disabled={row.phase !== "failed" || busy || readOnly}
+        <Button className={styles.actions} theme="borderless" type="danger" disabled={row.phase !== "failed" || busy || readOnly}
           onClick={() => setPending(rows => rows.filter(item => item.file !== row.file))}>删除</Button>
       </li>)}
     </ul>

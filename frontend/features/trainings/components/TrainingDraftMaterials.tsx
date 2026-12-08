@@ -1,4 +1,5 @@
 "use client";
+import styles from "./TrainingVideoList.module.css";
 import { DiagnosticVideoPlayer } from "./DiagnosticVideoPlayer";
 
 import { useEffect, useRef, useState } from "react";
@@ -76,7 +77,7 @@ export function TrainingDraftMaterials({ items, onChange, disabled, onBusyChange
     const next = [...items], a = next.indexOf(item), b = next.indexOf(target);
     [next[a], next[b]] = [next[b], next[a]]; onChange(next);
   };
-  const actions = (item: DraftMaterial, group: DraftMaterial[]) => <Space>
+  const actions = (item: DraftMaterial, group: DraftMaterial[]) => <Space wrap={item.kind === "videos"} className={item.kind === "videos" ? styles.actions : undefined}>
     <Button theme="borderless" disabled={disabled} onClick={() => void openPreview(item)}>{item.kind === "videos" ? "预览" : "设置时长"}</Button>
     <Button disabled={disabled || group[0] === item} onClick={() => move(item, -1)}>上移</Button>
     <Button disabled={disabled || group[group.length - 1] === item} onClick={() => move(item, 1)}>下移</Button>
@@ -91,7 +92,7 @@ export function TrainingDraftMaterials({ items, onChange, disabled, onBusyChange
           ? "上传 MP4 / WebM 视频，建议使用 720p 分辨率，以获得更流畅的播放体验。选好后即开始上传，可继续填写培训信息。"
           : "支持 PDF、PNG、JPG，单个文件不超过20MB，PDF最多200页。默认每页120秒，可统一设置或逐页调整，选好文件后即开始上传。"}</p>
         {kind === "videos" ? <>
-          <ul className="divide-y divide-slate-100">{group.map((item, index) => <li key={rowKey(item)} className="flex flex-wrap items-center justify-between gap-3 py-3">
+          <ul className={`${styles.list} divide-y divide-slate-100`}>{group.map((item, index) => <li key={rowKey(item)} className={styles.row}>
             <span className="break-all">{index + 1}. {item.file.name}</span>
             {uploadRows.filter(row => row.file === item.file).map(row => <div key={rowKey(item)}>
               <VideoUploadStatus row={row} />

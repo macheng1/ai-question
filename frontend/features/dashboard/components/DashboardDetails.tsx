@@ -330,7 +330,7 @@ export function DashboardDetails({
             {query.tab === "incomplete" && (
               <StatHint
                 label="未完成人员清单"
-                text="列出已开始学习或答题、尚未完成培训的学员。学完全部材料（无材料时确认完成）即完成学习。有关联考试时，最近一次考试还须及格。满意度评估单独统计。"
+                text="列出已分配培训且尚未完成的学员，包括未开始和进行中两种状态。学完全部材料（无材料时确认完成）即完成学习。有关联考试时，最近一次考试还须及格。满意度评估单独统计。"
               />
             )}
           </span>
@@ -412,7 +412,7 @@ export function DashboardDetails({
             <span className="font-medium text-slate-600">完成口径：</span>
             独立培训完成全部材料；关联考试的培训需同时通过考试（按最后一次答卷）。满意度评估单独统计。
           </p>
-          <p className="m-0">未完成人员清单仅统计已开始学习或答题、尚未完成培训的学员。</p>
+          <p className="m-0">未完成人员清单包含已分配培训的未开始和进行中学员。</p>
         </div>
       )}
       {overdueList && emailOpen && <OverdueEmailDialog records={selected} filters={filters} onClose={() => setEmailOpen(false)} />}
