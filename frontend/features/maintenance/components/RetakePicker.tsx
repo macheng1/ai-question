@@ -35,7 +35,7 @@ export function RetakePicker({selected, disabled, onChange}: {
     {!loading && !error && !rows.length && <p>没有首次通过后再次开考的记录。</p>}
     <div className="max-h-96 space-y-3 overflow-auto">{rows.slice(0, 50).map(row =>
       <Checkbox key={row.id} checked={selected.includes(row.id)}
-        disabled={disabled || row.status !== "SUBMITTED" || (!selected.includes(row.id) && selected.length >= 100)}
+        disabled={disabled || (!selected.includes(row.id) && selected.length >= 100)}
         onChange={e => onChange(e.target.checked ? [...selected, row.id] : selected.filter(id => id !== row.id))}>
         <RetakeDetails row={row} />
       </Checkbox>)}</div>
