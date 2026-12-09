@@ -30,6 +30,7 @@ class MaintenanceIntegrationTest {
   }
   @Autowired DataSource ds;
   @Autowired MaintenanceService service;
+  @Autowired EmployeeRestoreService restores;
   @Autowired JwtTokenService tokens;
   @Autowired MockMvc mvc;
   JdbcTemplate db; long owner,other,dept,employee,training,paper,exam; String phone,auth;
@@ -220,6 +221,58 @@ class MaintenanceIntegrationTest {
     assertEquals(1,count("organization_employee",foreign));
     assertEquals(1,count("organization_department",dept));
   }
+  @Test void employeeArchiveKeepsRestorableRowsOnceForAWholeBatch() throws Exception {
+    long peer=insert("INSERT INTO organization_employee(created_by,department_id,name,phone) VALUES(?,?,'第二人',?)",owner,dept,"archive-"+owner);
+    long participant=insert("INSERT INTO assessment_participant(task_id,employee_id,candidate_name) VALUES(?,?,'考生')",exam,employee);
+    long answerSheet=attempt(participant,1,"SUBMITTED",true,1);
+    db.update("UPDATE assessment_attempt SET score=91.67 WHERE id=?",answerSheet);
+    long bank=insert("INSERT INTO question_bank(name,category,created_by,created_at,updated_at) VALUES('归档','测试',?,NOW(),NOW())",owner);
+    long question=insert("INSERT INTO question_item(bank_id,question_type,stem,answer_text,score,created_by) VALUES(?,'SINGLE','题目','A',1,?)",bank,owner);
+    db.update("INSERT INTO assessment_answer(attempt_id,question_id,answer_text,score) VALUES(?,?,?,1)",answerSheet,question,"中文'答案");
+    long session=insert("INSERT INTO candidate_learning_session(training_id,employee_id,candidate_name,phone,token) VALUES(?,?,'学员',?,?)",training,employee,phone,UUID.randomUUID().toString());
+    long video=insert("INSERT INTO training_video(training_id,title,storage_path,content_type) VALUES(?,'视频','archive.mp4','video/mp4')",training);
+    db.update("INSERT INTO candidate_video_progress(session_id,video_id,position_seconds,studied_seconds) VALUES(?,?,12,10)",session,video);
+    db.update("INSERT INTO training_audience(training_id,employee_id,candidate_name,phone,department_id,department_name) VALUES(?,?,'学员',?,?,'质量部')",training,employee,phone,dept);
+    var preview=service.preview(owner,new MaintenanceService.Selection("EMPLOYEES",List.of(),null,List.of(employee,peer),"WITH_EMPLOYEES"));
+    String sql="SELECT rows_json FROM maintenance_employee_delete_archive WHERE operation_id=? AND table_name=? ORDER BY batch_no";
+    assertTrue(db.queryForList(sql,String.class,preview.id(),"organization_employee").isEmpty());
+    service.execute(owner,preview.id(),"确认清理");
+    service.execute(owner,preview.id(),"确认清理");
+    var mapper=new com.fasterxml.jackson.databind.ObjectMapper();
+    var people=mapper.readTree(db.queryForObject(sql,String.class,preview.id(),"organization_employee"));
+    assertEquals(2,people.size());
+    assertEquals(employee,people.get(0).get("id").asLong());
+    assertEquals(peer,people.get(1).get("id").asLong());
+    assertTrue(people.get(0).get("email").isNull());
+    var sheet=mapper.readTree(db.queryForObject(sql,String.class,preview.id(),"assessment_attempt")).get(0);
+    assertEquals(answerSheet,sheet.get("id").asLong());
+    assertEquals(participant,sheet.get("participant_id").asLong());
+    assertEquals("91.67",sheet.get("score").asText());
+    var audience=mapper.readTree(db.queryForObject(sql,String.class,preview.id(),"training_audience")).get(0);
+    assertEquals(training,audience.get("training_id").asLong());
+    assertEquals(employee,audience.get("employee_id").asLong());
+    assertEquals("中文'答案",mapper.readTree(db.queryForObject(sql,String.class,preview.id(),"assessment_answer")).get(0).get("answer_text").asText());
+    assertEquals(10,mapper.readTree(db.queryForObject(sql,String.class,preview.id(),"candidate_video_progress")).get(0).get("studied_seconds").asInt());
+    assertEquals(0,count("assessment_attempt",answerSheet));
+    assertEquals(preview.id(),restores.list(owner,1).batches().get(0).id());
+    assertTrue(restores.list(other,1).batches().isEmpty());
+    assertThrows(BusinessException.class,()->restores.restore(other,preview.id(),List.of(employee)));
+    long replacement=insert("INSERT INTO organization_employee(created_by,department_id,name,phone) VALUES(?,?,'新学员',?)",owner,dept,"archive-"+owner);
+    assertThrows(BusinessException.class,()->restores.restore(owner,preview.id(),List.of(employee,peer)));
+    assertEquals(0,count("organization_employee",employee));
+    assertTrue(restores.list(owner,1).batches().get(0).restored().isEmpty());
+    db.update("DELETE FROM organization_employee WHERE id=?",replacement);
+    restores.restore(owner,preview.id(),List.of(peer));
+    assertEquals(1,count("organization_employee",peer));
+    assertEquals(0,count("organization_employee",employee));
+    restores.restore(owner,preview.id(),List.of(employee,peer));
+    restores.restore(owner,preview.id(),List.of(employee));
+    assertEquals(2,restores.list(owner,1).batches().get(0).restored().size());
+    assertEquals("91.67",db.queryForObject("SELECT score FROM assessment_attempt WHERE id=?",java.math.BigDecimal.class,answerSheet).toPlainString());
+    assertEquals("中文'答案",db.queryForObject("SELECT answer_text FROM assessment_answer WHERE attempt_id=?",String.class,answerSheet));
+    assertEquals(10,db.queryForObject("SELECT studied_seconds FROM candidate_video_progress WHERE session_id=?",Integer.class,session));
+  }
+
   @Test void enterpriseResetRejectsForeignTrainingReference() {
     long foreign=insert("INSERT INTO training(name,questions_json,created_by,copied_assessment_id) VALUES('外部关联','[]',?,?)",other,exam);
     assertThrows(BusinessException.class,()->service.preview(owner,new MaintenanceService.Selection("ENTERPRISE",List.of(),null)));

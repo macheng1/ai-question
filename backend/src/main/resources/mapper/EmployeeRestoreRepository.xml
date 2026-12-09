@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.aiquestion.repository.EmployeeRestoreRepository">
+  <select id="batches" resultType="map">
+    SELECT o.id, o.completed_at, JSON_EXTRACT(o.preview_json,'$.employees') employees
+    FROM maintenance_operation o WHERE o.owner_id=#{owner} AND o.status='SUCCEEDED'
+    AND EXISTS (SELECT 1 FROM maintenance_employee_delete_archive a WHERE a.operation_id=o.id AND a.table_name='organization_employee')
+    ORDER BY o.completed_at DESC,o.id DESC LIMIT 11 OFFSET #{offset}
+  </select>
+  <select id="restored" resultType="long">SELECT employee_id FROM maintenance_employee_restore WHERE operation_id=#{operation}</select>
+  <select id="archivedTables" resultType="string">SELECT DISTINCT table_name FROM maintenance_employee_delete_archive WHERE operation_id=#{operation}</select>
+  <select id="archive" resultType="string">SELECT rows_json FROM maintenance_employee_delete_archive WHERE operation_id=#{operation} AND table_name=#{table} AND batch_no=#{batch}</select>
+  <select id="columns" resultType="map">SELECT COLUMN_NAME AS col, DATA_TYPE AS typ FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name=#{table}</select>
+  <select id="department" resultType="int">SELECT COUNT(*) FROM organization_department WHERE id=#{id} AND created_by=#{owner}</select>
+  <select id="userScopedTraining" resultType="long">SELECT id FROM training WHERE id=#{id} AND created_by=#{owner} AND audience_type='USERS' FOR UPDATE</select>
+  <select id="userScopedExam" resultType="long">SELECT id FROM assessment_task WHERE id=#{id} AND created_by=#{owner} AND candidate_scope='USERS' FOR UPDATE</select>
+  <!-- table is from the service allowlist. Column identifiers must match live metadata;
+       every original value is a separately bound parameter. -->
+  <insert id="insertRow">INSERT INTO `${table}` <foreach collection="row" index="col" item="val" open="(" close=")" separator=",">`${col}`</foreach>
+    VALUES <foreach collection="row" index="col" item="val" open="(" close=")" separator=",">#{val}</foreach></insert>
+  <insert id="receipt">INSERT INTO maintenance_employee_restore(operation_id,employee_id) VALUES(#{operation},#{employee})</insert>
+</mapper>

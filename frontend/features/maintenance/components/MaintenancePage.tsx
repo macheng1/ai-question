@@ -5,6 +5,7 @@ import { Button, Checkbox, Input, Select, Spin, Toast } from "@douyinfe/semi-ui"
 import { maintenanceApi, type FilterValues, type CleanupKind, type Operation, type Options, type Preview } from "../api";
 
 import { RetakePicker, RetakeDetails } from "./RetakePicker";
+import { EmployeeRestore } from "./EmployeeRestore";
 import { TrainingCorrections } from "./TrainingCorrections";
 import { HrCallbackFailures } from "./HrCallbackFailures";
 import { MaintenanceFilters, FilterSummary } from "./MaintenanceFilters";
@@ -100,6 +101,7 @@ export function MaintenancePage() {
           <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-sm text-slate-500">当前企业</p><h2 className="mt-1 text-xl font-semibold">{options.account.unit_name || options.account.name}</h2></div><div className="text-sm leading-6 text-slate-600"><p>保留管理员：{options.account.name} · {options.account.phone}</p><p>账号及现有密码保持不变</p></div></div>
         </section>
         <TrainingCorrections options={options} />
+        <EmployeeRestore disabled={!!busy} onRestored={() => { invalidate(); void load(); }} />
         <HrCallbackFailures />
         <div className="grid gap-6 lg:grid-cols-[1fr_1.25fr]">
           <section className={`${panel} space-y-5`}>

@@ -17,6 +17,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 /** Explicit tenant-scoped maintenance. No caller-provided SQL, table names or owner IDs. */
 @Service
 public class MaintenanceService {
+  private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(MaintenanceService.class);
   public record Selection(String kind, List<Long> trainingIds, Long departmentId,
       List<Long> employeeIds, String employeeMode, MaintenanceFilters filters, List<Long> attemptIds) {
     public Selection(String kind, List<Long> trainingIds, Long departmentId, List<Long> employeeIds, String employeeMode, MaintenanceFilters filters) {
@@ -170,6 +171,9 @@ public class MaintenanceService {
       }
       var current = snapshot(owner, selection);
       if (!current.hash.equals(row.get("snapshot_hash"))) bad("人员或关联数据已发生变化，请重新预览后操作");
+      if ("WITH_EMPLOYEES".equals(selection.employeeMode)) {
+        archiveEmployeeRows(id, current);
+      }
       cleanBindings(current);
       for (var table : DELETE_ORDER) {
         var rows = current.rows.get(table);
@@ -177,6 +181,15 @@ public class MaintenanceService {
           repo.deleteRows(table, rows.subList(i, Math.min(i + 100, rows.size())));
       }
       repo.completeOperation(owner, id);
+      if ("WITH_EMPLOYEES".equals(selection.employeeMode)) {
+        org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+            new org.springframework.transaction.support.TransactionSynchronization() {
+              @Override public void afterCommit() {
+                LOG.info("employee deletion completed ownerId={} operationId={} employees={} affected={}",
+                    owner, id, preview.employees().size(), preview.items());
+              }
+            });
+      }
       return new Operation(id, "SUCCEEDED", preview);
     });
   }
@@ -246,6 +259,30 @@ public class MaintenanceService {
     // Department membership and names must also remain identical between preview and execution.
     return new Snapshot(scope, rows, targets(trainings), targets(employees),
         sha256Json(List.of(selection, trainings, employees, rows)));
+  }
+
+  // Persist the locked before-images in the delete transaction. A retry of a committed
+  // operation exits above, and a failed delete rolls back its archive too.
+  private void archiveEmployeeRows(String id, Snapshot snapshot) {
+    for (var entry : snapshot.rows.entrySet()) {
+      var rows = entry.getValue();
+      String table = entry.getKey().name().toLowerCase(Locale.ROOT);
+      for (int i = 0; i < rows.size(); i += 50) {
+        var batch = new ArrayList<Map<String, Object>>();
+        for (var row : rows.subList(i, Math.min(i + 50, rows.size()))) {
+          var image = new TreeMap<String, Object>(row);
+          image.replaceAll((column, value) -> {
+            if (value instanceof java.sql.Timestamp time)
+              return java.time.LocalDateTime.ofInstant(time.toInstant(), java.time.ZoneOffset.UTC).toString();
+            if (value instanceof java.time.temporal.TemporalAccessor || value instanceof java.sql.Date
+                || value instanceof java.sql.Time) return value.toString();
+            return value;
+          });
+          batch.add(image);
+        }
+        repo.archiveEmployeeRows(id, table, i / 50, encode(batch));
+      }
+    }
   }
 
   private void cleanBindings(Snapshot snapshot) {

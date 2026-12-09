@@ -133,6 +133,7 @@
 <select id="examIds" resultType="long">SELECT id FROM assessment_task WHERE created_by=#{owner} ORDER BY id</select>
 <select id="examReferencedElsewhere" resultType="int">SELECT COUNT(*) FROM training WHERE (assessment_id=#{exam} OR copied_assessment_id=#{exam}) AND id NOT IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach></select>
 <select id="examOwner" resultType="long">SELECT created_by FROM assessment_task WHERE id=#{exam}</select>
+<insert id="archiveEmployeeRows">INSERT INTO maintenance_employee_delete_archive(operation_id,table_name,batch_no,rows_json) VALUES(#{id},#{tableName},#{batch},#{rowsJson})</insert>
 <insert id="insertOperation">INSERT INTO maintenance_operation(id,owner_id,selection_json,snapshot_hash,preview_json,expires_at) VALUES(#{id},#{owner},#{selection},#{hash},#{preview},#{expires})</insert>
 <select id="operation" resultType="java.util.LinkedHashMap">SELECT * FROM maintenance_operation WHERE id=#{id} AND owner_id=#{owner} FOR UPDATE</select>
 <select id="history" resultType="java.util.LinkedHashMap">SELECT id,status,preview_json,created_at,completed_at FROM maintenance_operation WHERE owner_id=#{owner} ORDER BY created_at DESC LIMIT 20</select>

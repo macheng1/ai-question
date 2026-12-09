@@ -28,8 +28,11 @@ export type HrCallbackFailure = {
   lastError: string | null; failedAt: string | null;
 };
 export type HrCallbackFailurePage = { records: HrCallbackFailure[]; total: number; page: number; pageSize: number };
+export type RestoreBatch = { id: string; deletedAt: string; employees: Target[]; restored: number[] };
 const base = "/management/maintenance";
 export const maintenanceApi = {
+  employeeArchives: (page: number) => apiClient.get<{ batches: RestoreBatch[]; hasMore: boolean }>(`${base}/employee-restores`, { page }),
+  restoreEmployees: (id: string, employeeIds: number[]) => apiClient.post<boolean>(`${base}/employee-restores/${encodeURIComponent(id)}`, { employeeIds }, { timeout: 90000 }),
   retakes: (afterId: number) => apiClient.get<Retake[]>(`${base}/retakes?afterId=${afterId}`),
   options: () => apiClient.get<Options>(`${base}/options`),
   preview: (selection: Selection) => apiClient.post<Preview>(`${base}/preview`, selection, { timeout: 90000 }),

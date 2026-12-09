@@ -25,6 +25,8 @@ public interface MaintenanceRepository {
   int deleteRows(@Param("table") MaintenanceTable table, @Param("rows") List<Map<String,Object>> rows);
   int updateBinding(@Param("owner") long owner, @Param("employee") long employee, @Param("paper") long paper,
       @Param("trainingIds") String ids, @Param("conflict") boolean conflict);
+  int archiveEmployeeRows(@Param("id") String id, @Param("tableName") String tableName,
+      @Param("batch") int batch, @Param("rowsJson") String rowsJson);
   int insertOperation(@Param("id") String id, @Param("owner") long owner, @Param("selection") String selection,
       @Param("hash") String hash, @Param("preview") String preview, @Param("expires") long expires);
   Map<String,Object> operation(@Param("owner") long owner, @Param("id") String id);

@@ -122,3 +122,40 @@ RECORDS_ONLY 清理学习会话、学习进度、答卷和反馈等记录，保�
 采集使用响应透传，不缓存完整视频或文件再发送。单个正文最大 32 KiB，超过上限不展示正文（避免不完整 JSON 无法脱敏）；非 JSON、二进制、异步响应仅展示摘要。请求体未被业务读取时不会主动读取。凭证字段递归脱敏，手机号、邮箱和带查询参数的链接隐藏；未列入安全名单的头保留名称、隐藏值。日志查询接口自身不采集；未验证归属的请求不展示。旧日志不会补生成详情。
 
 日志仍有数量/时间上限，新增约 8M 字符的全实例内容预算，达到任一上限会淘汰最早记录。此页面不是永久、无损的审计存储。
+
+### 在运维页恢复学员
+
+在「数据维护 → 恢复学员」查询删除记录，选择批次和学员后确认恢复。支持从一次批量删除中单独选人。
+系统恢复所选学员的原编号及归档的关联记录，保留答卷、分数、学习进度和有效学时。学习会话使用新凭证，播放计时从下次观看重新开始。
+原部门缺失、唯一编号冲突或外键冲突会回滚本次选择。仅有 V73 起生成的学员删除归档可以恢复，页面及恢复回执需要 V74。
+
+### 学员删除归档的离线恢复（V73 起）
+
+在学员管理或运维中执行“删除学员及关联记录”时，原始行与删除操作在同一事务中写入
+`maintenance_employee_delete_archive`。使用运行日志中的 `operationId`，或从当前企业的维护历史获取操作编号。
+历史删除无法补记。归档只覆盖实际删除的数据。培训、部门、试卷等仍存在的父记录使用原 ID 引用。
+HR 已发送的通知等外部副作用不会随数据库恢复而撤销。
+
+在受限的运维目录导出**一个已成功执行**的操作，用 MySQL 客户端的
+`--batch --raw --skip-column-names --default-character-set=utf8mb4` 选项执行以下查询，并将结果保存为 `archive.jsonl`。
+将参数替换为已核对的企业 ID 与操作编号。
+
+```sql
+SELECT JSON_OBJECT('operation', a.operation_id, 'table', a.table_name, 'rows', a.rows_json)
+FROM maintenance_employee_delete_archive a
+JOIN maintenance_operation o ON o.id = a.operation_id
+WHERE o.owner_id = <企业ID> AND o.id = '<操作编号>' AND o.status = 'SUCCEEDED'
+ORDER BY a.table_name, a.batch_no;
+```
+
+生成整批恢复 SQL：
+
+```bash
+umask 077
+python3 backend/scripts/employee-archive-to-sql.py < archive.jsonl > restore.sql
+```
+
+先在隔离数据库副本演练，核对企业、人员、培训和考试关联及各表行数。生成的 SQL 使用普通 INSERT，
+遇到主键、手机号或外键冲突时应停止，使用批处理客户端且不要启用 --force。
+恢复整批后会重新引入原学习会话及计时数据，上线前应检查会话凭证、过期时间和待处理业务。
+归档及导出文件包含个人资料、答卷和学习凭证，按数据库备份限制访问。

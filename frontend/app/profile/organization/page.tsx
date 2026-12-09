@@ -6,6 +6,7 @@ import "@douyinfe/semi-ui/react19-adapter";
 import { Button, Form, Input, Modal, Table, Tag, Toast } from "@douyinfe/semi-ui";
 import type { FormApi } from "@douyinfe/semi-ui/lib/es/form/interface";
 import { IconPlus, IconSearch } from "@douyinfe/semi-icons";
+import { maintenanceApi, type Preview } from "@/features/maintenance/api";
 import { EmployeeImport } from "@/features/organization/EmployeeImport";
 import { ProfileShell } from "@/components/layout/ProfileShell";
 import { getDepartments, getEmployees, saveDepartment, saveEmployee, type Department, type Employee, type SaveDepartment, type SaveEmployee } from "@/features/organization/api";
@@ -40,31 +41,91 @@ export default function OrganizationPage() {
   const toggleDepartment = (d: Department) => Modal.confirm({ title: d.status === "ACTIVE" ? "停用部门" : "恢复部门", content: d.status === "ACTIVE" ? `停用“${d.name}”后，该部门不可用于新考试。历史考试名单保持不变。` : `恢复“${d.name}”？`, onOk: () => mutate(() => saveDepartment(d.id, { name: d.name, status: d.status === "ACTIVE" ? "INACTIVE" : "ACTIVE" })) });
   const toggleEmployee = (e: Employee) => Modal.confirm({ title: e.status === "ACTIVE" ? "停用学员" : "恢复学员", content: `确认${e.status === "ACTIVE" ? "停用" : "恢复"}“${e.name}”？历史考试名单保持不变。`, onOk: () => mutate(() => saveEmployee(e.id, { name: e.name, phone: e.phone, email: e.email, jobTitle: e.jobTitle, learnerType: e.learnerType, gender: e.gender, employeeNo: e.employeeNo, remark: e.remark, departmentId: e.departmentId, status: e.status === "ACTIVE" ? "INACTIVE" : "ACTIVE" })) });
   const visible = employees.filter(e => (selected === null || e.departmentId === selected) && [e.name, e.phone, e.email, e.employeeNo, e.jobTitle, e.departmentName].some(v => (v || "").toLowerCase().includes(keyword.trim().toLowerCase())));
+  const [checked, setChecked] = useState<number[]>([]);
+  const [targets, setTargets] = useState<Employee[]>([]);
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [deleteError, setDeleteError] = useState("");
+  const [deleting, setDeleting] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
+  const deleteLock = useRef(false);
+  const previewVersion = useRef(0);
+  const closeDelete = () => {
+    if (deleteLock.current) return;
+    previewVersion.current++;
+    setTargets([]); setPreview(null); setDeleteError(""); setPreviewing(false);
+  };
+  const previewDelete = async (people: Employee[]) => {
+    if (!people.length || people.length > 100 || deleteLock.current) return;
+    const version = ++previewVersion.current;
+    setTargets(people); setPreview(null); setDeleteError(""); setPreviewing(true);
+    try {
+      const result = await maintenanceApi.preview({
+        kind: "EMPLOYEES", employeeIds: people.map(e => e.id), employeeMode: "WITH_EMPLOYEES",
+        departmentId: null, trainingIds: [],
+      });
+      if (version === previewVersion.current) setPreview(result);
+    } catch (e) {
+      if (version === previewVersion.current) setDeleteError(e instanceof Error ? e.message : "无法预览删除范围");
+    } finally {
+      if (version === previewVersion.current) setPreviewing(false);
+    }
+  };
+  const executeDelete = async () => {
+    if (!preview || deleteLock.current) return;
+    deleteLock.current = true; setDeleting(true);
+    try {
+      await maintenanceApi.execute(preview.id, preview.confirmation);
+      Toast.success(`已删除 ${preview.employees.length} 名学员`);
+      setChecked([]); setTargets([]); setPreview(null);
+      await load();
+    } catch (e) {
+      setDeleteError(e instanceof Error ? e.message : "删除失败，请核对名单后重新预览");
+      setPreview(null);
+    } finally {
+      deleteLock.current = false; setDeleting(false);
+    }
+  };
   const activeDepartments = departments.filter(d => d.status === "ACTIVE");
   const currentDepartment = departments.find(d => d.id === selected);
   return <ProfileShell>
     <Typography.Title heading={1} className="!m-0 !text-[28px] !font-semibold !text-[#183f35]">学员管理</Typography.Title>
-    <p className="mt-2 mb-6 text-sm text-slate-500">维护部门和学员名册，用于按部门或人员安排考试。人员调整不会改变历史考试名单。</p>
+    <p className="mt-2 mb-6 text-sm text-slate-500">维护部门和学员名册，用于按部门或人员安排考试。调部门或停用学员会保留历史考试名单。</p>
     {error ? <div role="alert" className="rounded-xl bg-white p-6 text-red-600">{error}<Button onClick={() => void load()}>重新加载</Button></div> : <div className="grid gap-4 lg:grid-cols-[220px_minmax(0,1fr)]">
       <Card bodyStyle={{ padding: 0 }} className="rounded-2xl border border-slate-200 bg-white"><div className="p-4">
         <div className="mb-4 flex items-center justify-between"><Typography.Title heading={2} className="!text-base !font-semibold">部门</Typography.Title><Button icon={<IconPlus />} disabled={saving || loading} onClick={() => setDepartmentEdit("new")}>新增</Button></div>
-        <Button block theme={selected === null ? "light" : "borderless"} onClick={() => setSelected(null)}>全部学员（{employees.length}）</Button>
+        <Button block theme={selected === null ? "light" : "borderless"} onClick={() => { setSelected(null); setChecked([]); }}>全部学员（{employees.length}）</Button>
         {loading && <p className="p-4 text-sm text-slate-500">加载中…</p>}
         {!loading && !departments.length && <p className="py-6 text-sm text-slate-500">暂无部门，请先新增部门。</p>}
-        {departments.map(d => <div key={d.id} className="mt-3 border-t border-slate-100 pt-3"><Button block theme={selected === d.id ? "light" : "borderless"} style={{ height: "auto", minHeight: 44, padding: "10px 8px", textAlign: "left", justifyContent: "flex-start" }} onClick={() => setSelected(d.id)}><span className="whitespace-normal break-words text-left leading-6">{d.name}（{d.employeeCount}）{d.status === "INACTIVE" ? " · 已停用" : ""}</span></Button><div className="flex justify-end"><Button size="small" theme="borderless" disabled={saving} onClick={() => setDepartmentEdit(d)}>重命名</Button><Button size="small" theme="borderless" disabled={saving} onClick={() => toggleDepartment(d)}>{d.status === "ACTIVE" ? "停用" : "恢复"}</Button></div></div>)}
+        {departments.map(d => <div key={d.id} className="mt-3 border-t border-slate-100 pt-3"><Button block theme={selected === d.id ? "light" : "borderless"} style={{ height: "auto", minHeight: 44, padding: "10px 8px", textAlign: "left", justifyContent: "flex-start" }} onClick={() => { setSelected(d.id); setChecked([]); }}><span className="whitespace-normal break-words text-left leading-6">{d.name}（{d.employeeCount}）{d.status === "INACTIVE" ? " · 已停用" : ""}</span></Button><div className="flex justify-end"><Button size="small" theme="borderless" disabled={saving} onClick={() => setDepartmentEdit(d)}>重命名</Button><Button size="small" theme="borderless" disabled={saving} onClick={() => toggleDepartment(d)}>{d.status === "ACTIVE" ? "停用" : "恢复"}</Button></div></div>)}
       </div></Card>
       <Layout.Content className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><Typography.Title heading={2} className="break-all !text-base !font-semibold">{currentDepartment?.name || "全部学员"}</Typography.Title><div className="flex gap-2"><EmployeeImport onImported={load} /><Button theme="solid" type="primary" icon={<IconPlus />} disabled={saving || loading || !activeDepartments.length} onClick={() => setEmployeeEdit("new")}>新增学员</Button></div></div>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><Typography.Title heading={2} className="break-all !text-base !font-semibold">{currentDepartment?.name || "全部学员"}</Typography.Title><div className="flex gap-2"><EmployeeImport onImported={load} /><Button type="danger" disabled={saving || loading || !checked.length} onClick={() => void previewDelete(visible.filter(e => checked.includes(e.id)))}>批量删除{checked.length > 0 && `（${checked.length}）`}</Button><Button theme="solid" type="primary" icon={<IconPlus />} disabled={saving || loading || !activeDepartments.length} onClick={() => setEmployeeEdit("new")}>新增学员</Button></div></div>
         {!activeDepartments.length && !loading && <p className="mb-3 text-sm text-slate-500">手动新增学员前请先新增或恢复部门。通过 Excel 导入时可直接填写新部门名称。</p>}
-        <Input prefix={<IconSearch />} showClear placeholder="搜索姓名、手机号、邮箱、工号、岗位或部门" value={keyword} onChange={setKeyword} />
-        <div className="mt-4 overflow-x-auto"><Table<Employee> rowKey="id" loading={loading} dataSource={visible} empty={keyword ? "没有匹配的学员" : "暂无学员"} pagination={{ pageSize: 10 }} scroll={{ x: 1500 }} columns={[
+        <Input prefix={<IconSearch />} showClear placeholder="搜索姓名、手机号、邮箱、工号、岗位或部门" value={keyword} onChange={value => { setKeyword(value); setChecked([]); }} />
+        <div className="mt-4 overflow-x-auto"><Table<Employee> rowKey="id" loading={loading} dataSource={visible} empty={keyword ? "没有匹配的学员" : "暂无学员"} pagination={{ pageSize: 10 }} scroll={{ x: 1600 }} rowSelection={{
+          selectedRowKeys: checked,
+          onChange: keys => {
+            if ((keys?.length ?? 0) > 100) { Toast.warning("每次最多选择 100 名学员"); return; }
+            setChecked((keys || []).map(Number));
+          },
+        }} columns={[
           { title: "姓名", dataIndex: "name", width: 100 }, { title: "学员类型", width: 100, render: (_, e) => <Tag color={e.learnerType === "EXTERNAL" ? "orange" : "blue"}>{e.learnerType === "EXTERNAL" ? "外部" : "内部"}</Tag> }, { title: "性别", width: 80, render: (_, e) => e.gender === "MALE" ? "男" : e.gender === "FEMALE" ? "女" : "—" }, { title: "工号", dataIndex: "employeeNo", width: 130, render: value => value || "—" }, { title: "手机号", dataIndex: "phone", width: 135 }, { title: "邮箱", dataIndex: "email", width: 220, render: value => <span className="break-all">{value || "—"}</span> }, { title: "部门", dataIndex: "departmentName", width: 120 }, { title: "岗位", dataIndex: "jobTitle", width: 100 },
           { title: "状态", width: 80, render: (_, e) => <Tag color={e.status === "ACTIVE" ? "green" : "grey"}>{e.status === "ACTIVE" ? "在用" : "停用"}</Tag> },
           { title: "备注", dataIndex: "remark", width: 180, render: value => <Typography.Text ellipsis={{ showTooltip: true }} style={{ maxWidth: 150 }}>{value || "—"}</Typography.Text> },
-          { title: "操作", fixed: "right", width: 200, render: (_, e) => <><Button theme="borderless" disabled={saving} onClick={() => setEmployeeEdit(e)}>编辑 / 调部门</Button><Button theme="borderless" disabled={saving} onClick={() => toggleEmployee(e)}>{e.status === "ACTIVE" ? "停用" : "恢复"}</Button></> }
+          { title: "操作", fixed: "right", width: 245, render: (_, e) => <><Button theme="borderless" disabled={saving} onClick={() => setEmployeeEdit(e)}>编辑 / 调部门</Button><Button theme="borderless" disabled={saving} onClick={() => toggleEmployee(e)}>{e.status === "ACTIVE" ? "停用" : "恢复"}</Button><Button type="danger" theme="borderless" disabled={saving || loading} onClick={() => void previewDelete([e])}>删除</Button></> }
         ]} /></div>
       </Layout.Content>
     </div>}
+    <Modal title={targets.length > 1 ? `删除 ${targets.length} 名学员` : "删除学员"} visible={targets.length > 0} centered
+      width="min(540px, 94vw)" bodyStyle={{ maxHeight: "65vh", overflowY: "auto" }}
+      maskClosable={false} closable={!deleting} closeOnEsc={!deleting} onCancel={closeDelete}
+      cancelButtonProps={{ disabled: deleting }} okText="确认删除" cancelText="取消" confirmLoading={deleting}
+      okButtonProps={{ type: "danger", disabled: !preview }}
+      onOk={() => void executeDelete()}>
+      <p className="font-medium text-red-600">请谨慎操作。删除后无法恢复，只能重新新增学员。原有的培训分配、学习记录、考试答卷和成绩也会一并删除。</p>
+      {previewing && <p role="status">正在核对关联记录…</p>}
+      {deleteError && <p role="alert" className="text-red-600">{deleteError} <Button onClick={() => void previewDelete(targets)}>重新预览</Button></p>}
+    </Modal>
     <Modal bodyStyle={{ maxHeight: "calc(100dvh - 240px)", overflowY: "auto" }} title={departmentEdit === "new" ? "新增部门" : "部门重命名"} visible={departmentEdit !== null} okText="保存" cancelText="取消" confirmLoading={saving} cancelButtonProps={{ disabled: saving }} onOk={() => { if (!saving) departmentForm.current?.submitForm(); }} onCancel={() => { if (!saving) setDepartmentEdit(null); }} width="min(480px, 94vw)">
       {departmentEdit && <Form getFormApi={api => { departmentForm.current = api; }} key={typeof departmentEdit === "string" ? "new" : departmentEdit.id} initValues={{ name: departmentEdit === "new" ? "" : departmentEdit.name }} onSubmit={values => void mutate(() => saveDepartment(departmentEdit === "new" ? undefined : departmentEdit.id, { name: String(values.name).trim(), status: departmentEdit === "new" ? "ACTIVE" : departmentEdit.status } as SaveDepartment))}>
         <Form.Input field="name" label="部门名称" maxLength={100} rules={[{ required: true, whitespace: true, message: "请输入部门名称" }]} />
