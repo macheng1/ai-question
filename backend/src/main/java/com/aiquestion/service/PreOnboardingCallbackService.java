@@ -104,23 +104,17 @@ public class PreOnboardingCallbackService {
     String result = String.valueOf(source.getOrDefault("result", "")).trim();
     if (!phone.matches("^1[0-9]{10}$")) throw new IllegalArgumentException("回传员工手机号不合法");
     if (!"PASS".equals(result) && !"FAIL".equals(result)) throw new IllegalArgumentException("回传结果不合法");
-    Map<String, Object> request = new LinkedHashMap<>();
+    String accessToken;
     try {
-      request.put("access_token", tokenService.getToken());
+      accessToken = tokenService.getToken();
     } catch (RuntimeException error) {
       log.warn("hr.callback token_unavailable taskId={} requestId={} type={} message={}",
           task.get("id"), task.get("requestId"), error.getClass().getSimpleName(), safeTokenError(error));
       throw error;
     }
-    request.put("printCost", printCost);
-    request.put("operator", operator);
-    request.put("yddh", phone);
-    request.put("pxzt", "PASS".equals(result) ? 0 : 1);
-    Map<String, Object> loggedRequest = new LinkedHashMap<>(request);
-    loggedRequest.put("access_token", "[已脱敏]");
-    loggedRequest.put("yddh", maskPhone(phone));
+    Map<String, Object> request = buildCallbackRequest(accessToken, phone, result, operator, printCost);
     log.info("hr.callback request taskId={} requestId={} url={} contentType={} body={}",
-        task.get("id"), task.get("requestId"), safeUrl(endpoint), MediaType.APPLICATION_JSON, loggedRequest);
+        task.get("id"), task.get("requestId"), safeUrl(endpoint), MediaType.APPLICATION_JSON, safeJson(request));
     var response = client.post().uri(endpoint).contentType(MediaType.APPLICATION_JSON)
         .body(request).retrieve().onStatus(HttpStatusCode::isError, (req, res) -> {
           byte[] responseBytes = res.getBody().readAllBytes();
@@ -143,9 +137,29 @@ public class PreOnboardingCallbackService {
         task.get("id"), task.get("requestId"), result, refreshed, (System.nanoTime() - started) / 1_000_000);
   }
 
-  private static String maskPhone(String phone) {
-    if (phone == null || phone.length() < 7) return "[已脱敏]";
-    return phone.substring(0, 3) + "****" + phone.substring(phone.length() - 4);
+  private static Map<String, Object> buildCallbackRequest(
+      String accessToken, String phone, String result, String operator, boolean printCost) {
+    Map<String, Object> mainTable = new LinkedHashMap<>();
+    mainTable.put("pxzt", "PASS".equals(result) ? "0" : "1");
+    mainTable.put("yddh", phone);
+
+    Map<String, Object> datajson = new LinkedHashMap<>();
+    datajson.put("operationinfo", Map.of("printCost", String.valueOf(printCost)));
+    datajson.put("datas", java.util.List.of(Map.of("mainTable", mainTable)));
+    datajson.put("header", Map.of("operator", operator));
+
+    Map<String, Object> request = new LinkedHashMap<>();
+    request.put("access_token", accessToken);
+    request.put("datajson", datajson);
+    return request;
+  }
+
+  private static String safeJson(Map<String, Object> value) {
+    try {
+      return safeBody(JSON.writeValueAsString(value));
+    } catch (com.fasterxml.jackson.core.JsonProcessingException error) {
+      return "[请求日志序列化失败]";
+    }
   }
 
   private static String safeTokenError(RuntimeException error) {
