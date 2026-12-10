@@ -16,6 +16,8 @@ import org.springframework.web.client.RestClient;
 @Service
 public class PreOnboardingCallbackService {
   private static final Logger log = LoggerFactory.getLogger(PreOnboardingCallbackService.class);
+  private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
+  private static final int MAX_LOG_BODY_CHARS = 2000;
   private final PreOnboardingIntegrationRepository persistence;
   private final LaixinTokenService tokenService;
   private final RestClient client;
@@ -106,8 +108,8 @@ public class PreOnboardingCallbackService {
     try {
       request.put("access_token", tokenService.getToken());
     } catch (RuntimeException error) {
-      log.warn("hr.callback token_unavailable taskId={} requestId={} type={}",
-          task.get("id"), task.get("requestId"), error.getClass().getSimpleName());
+      log.warn("hr.callback token_unavailable taskId={} requestId={} type={} message={}",
+          task.get("id"), task.get("requestId"), error.getClass().getSimpleName(), safeTokenError(error));
       throw error;
     }
     request.put("printCost", printCost);
@@ -118,20 +120,20 @@ public class PreOnboardingCallbackService {
     loggedRequest.put("access_token", "[已脱敏]");
     loggedRequest.put("yddh", maskPhone(phone));
     log.info("hr.callback request taskId={} requestId={} url={} contentType={} body={}",
-        task.get("id"), task.get("requestId"), endpoint, MediaType.APPLICATION_JSON, loggedRequest);
+        task.get("id"), task.get("requestId"), safeUrl(endpoint), MediaType.APPLICATION_JSON, loggedRequest);
     var response = client.post().uri(endpoint).contentType(MediaType.APPLICATION_JSON)
         .body(request).retrieve().onStatus(HttpStatusCode::isError, (req, res) -> {
           byte[] responseBytes = res.getBody().readAllBytes();
           String errorBody = new String(responseBytes, java.nio.charset.StandardCharsets.UTF_8);
           log.warn("hr.callback response taskId={} requestId={} http={} headers={} body={}",
-              task.get("id"), task.get("requestId"), res.getStatusCode().value(), res.getHeaders(), errorBody);
+              task.get("id"), task.get("requestId"), res.getStatusCode().value(), safeHeaders(res.getHeaders()), safeBody(errorBody));
           if (res.getStatusCode().value() == 401 || res.getStatusCode().value() == 403) throw new LaixinUnauthorizedException(res.getStatusCode().value());
           throw new CallbackHttpException(res.getStatusCode().value());
         }).toEntity(String.class);
     if (response.getStatusCode().value() == 401 || response.getStatusCode().value() == 403) throw new LaixinUnauthorizedException(response.getStatusCode().value());
     String body = response.getBody();
     log.info("hr.callback response taskId={} requestId={} http={} headers={} body={}",
-        task.get("id"), task.get("requestId"), response.getStatusCode().value(), response.getHeaders(), body);
+        task.get("id"), task.get("requestId"), response.getStatusCode().value(), safeHeaders(response.getHeaders()), safeBody(body));
     if (!isBusinessSuccess(body)) {
       log.warn("hr.callback rejected taskId={} requestId={} http={} reason=invalid_business_response",
           task.get("id"), task.get("requestId"), response.getStatusCode().value());
@@ -144,6 +146,67 @@ public class PreOnboardingCallbackService {
   private static String maskPhone(String phone) {
     if (phone == null || phone.length() < 7) return "[已脱敏]";
     return phone.substring(0, 3) + "****" + phone.substring(phone.length() - 4);
+  }
+
+  private static String safeTokenError(RuntimeException error) {
+    String message = error.getMessage();
+    if (message == null) return "";
+    return message.replaceAll("(?i)(access[_-]?token|app[_-]?secret|secret|authorization|code)\\s*[:=]\\s*[^\\s,;]+", "$1=[已脱敏]");
+  }
+
+  private static String safeUrl(String value) {
+    try {
+      var uri = new java.net.URI(value);
+      return new java.net.URI(uri.getScheme(), uri.getUserInfo(), uri.getHost(), uri.getPort(), uri.getPath(),
+          uri.getQuery() == null ? null : "[已脱敏]", null).toString();
+    } catch (Exception ignored) {
+      return "[invalid-or-redacted-url]";
+    }
+  }
+
+  private static Map<String, Object> safeHeaders(org.springframework.http.HttpHeaders headers) {
+    Map<String, Object> safe = new LinkedHashMap<>();
+    headers.forEach((name, values) -> safe.put(name, sensitiveHeader(name) ? java.util.List.of("[已脱敏]") : values));
+    return safe;
+  }
+
+  private static boolean sensitiveHeader(String name) {
+    String normalized = name.toLowerCase(java.util.Locale.ROOT);
+    return normalized.equals("authorization") || normalized.equals("proxy-authorization")
+        || normalized.equals("cookie") || normalized.equals("set-cookie")
+        || normalized.contains("token") || normalized.contains("secret") || normalized.contains("api-key");
+  }
+
+  private static String safeBody(String body) {
+    if (body == null) return "<null>";
+    String safe = body;
+    try {
+      var node = JSON.readTree(body);
+      redact(node);
+      safe = JSON.writeValueAsString(node);
+    } catch (Exception ignored) {
+      // Keep non-JSON diagnostic responses, such as proxy HTML, after regex redaction.
+    }
+    safe = safe.replaceAll("(?i)(access[_-]?token|app[_-]?secret|secret|authorization|\"?code\"?)\\s*[:=]\\s*\"?[^\\s,;&<>\"]+", "$1=[已脱敏]");
+    safe = safe.replaceAll("(?<!\\d)1\\d{10}(?!\\d)", "[手机号已脱敏]");
+    return safe.length() <= MAX_LOG_BODY_CHARS ? safe : safe.substring(0, MAX_LOG_BODY_CHARS) + "...[truncated]";
+  }
+
+  private static void redact(com.fasterxml.jackson.databind.JsonNode node) {
+    if (node instanceof com.fasterxml.jackson.databind.node.ObjectNode object) {
+      var names = new java.util.ArrayList<String>();
+      object.fieldNames().forEachRemaining(names::add);
+      for (String name : names) {
+        String normalized = name.toLowerCase(java.util.Locale.ROOT);
+        if (normalized.matches(".*(token|secret|authorization|^code$).*")) {
+          object.put(name, "[已脱敏]");
+        } else if (normalized.matches(".*(phone|mobile|yddh|手机号).*")) {
+          object.put(name, "[手机号已脱敏]");
+        } else redact(object.get(name));
+      }
+    } else if (node instanceof com.fasterxml.jackson.databind.node.ArrayNode array) {
+      array.forEach(PreOnboardingCallbackService::redact);
+    }
   }
 
   private void retry(long id, String requestId, String claimToken, int retries, Exception error) {
