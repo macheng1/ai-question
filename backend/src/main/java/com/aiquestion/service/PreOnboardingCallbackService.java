@@ -114,13 +114,24 @@ public class PreOnboardingCallbackService {
     request.put("operator", operator);
     request.put("yddh", phone);
     request.put("pxzt", "PASS".equals(result) ? 0 : 1);
+    Map<String, Object> loggedRequest = new LinkedHashMap<>(request);
+    loggedRequest.put("access_token", "[已脱敏]");
+    loggedRequest.put("yddh", maskPhone(phone));
+    log.info("hr.callback request taskId={} requestId={} url={} contentType={} body={}",
+        task.get("id"), task.get("requestId"), endpoint, MediaType.APPLICATION_JSON, loggedRequest);
     var response = client.post().uri(endpoint).contentType(MediaType.APPLICATION_JSON)
         .body(request).retrieve().onStatus(HttpStatusCode::isError, (req, res) -> {
+          byte[] responseBytes = res.getBody().readAllBytes();
+          String errorBody = new String(responseBytes, java.nio.charset.StandardCharsets.UTF_8);
+          log.warn("hr.callback response taskId={} requestId={} http={} headers={} body={}",
+              task.get("id"), task.get("requestId"), res.getStatusCode().value(), res.getHeaders(), errorBody);
           if (res.getStatusCode().value() == 401 || res.getStatusCode().value() == 403) throw new LaixinUnauthorizedException(res.getStatusCode().value());
           throw new CallbackHttpException(res.getStatusCode().value());
         }).toEntity(String.class);
     if (response.getStatusCode().value() == 401 || response.getStatusCode().value() == 403) throw new LaixinUnauthorizedException(response.getStatusCode().value());
     String body = response.getBody();
+    log.info("hr.callback response taskId={} requestId={} http={} headers={} body={}",
+        task.get("id"), task.get("requestId"), response.getStatusCode().value(), response.getHeaders(), body);
     if (!isBusinessSuccess(body)) {
       log.warn("hr.callback rejected taskId={} requestId={} http={} reason=invalid_business_response",
           task.get("id"), task.get("requestId"), response.getStatusCode().value());
@@ -128,6 +139,11 @@ public class PreOnboardingCallbackService {
     }
     log.info("hr.callback accepted taskId={} requestId={} result={} tokenRefreshed={} durationMs={}",
         task.get("id"), task.get("requestId"), result, refreshed, (System.nanoTime() - started) / 1_000_000);
+  }
+
+  private static String maskPhone(String phone) {
+    if (phone == null || phone.length() < 7) return "[已脱敏]";
+    return phone.substring(0, 3) + "****" + phone.substring(phone.length() - 4);
   }
 
   private void retry(long id, String requestId, String claimToken, int retries, Exception error) {
