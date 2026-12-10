@@ -18,7 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class PreOnboardingIntegrationService {
   private static final Logger log = LoggerFactory.getLogger(PreOnboardingIntegrationService.class);
-  private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("yyyyMM");
+  private static final DateTimeFormatter BATCH_DATE = DateTimeFormatter.ofPattern("yyyyMMdd");
   private final PreOnboardingIntegrationRepository persistence;
   private final RequiredTrainingAssignmentService assignments;
   private final long ownerId;
@@ -85,9 +85,9 @@ public class PreOnboardingIntegrationService {
     if (departments.size() != 1) throw new BusinessException(ErrorCode.BAD_REQUEST, "请先配置唯一的待入职部门");
     long departmentId = ((Number) departments.get(0).get("id")).longValue();
     LocalDate batchEffectiveDate = firstEffectiveDate(employees);
-    String month = batchEffectiveDate.format(MONTH);
-    String prefix = "NEW" + month + "-";
-    Integer next = com.aiquestion.repository.RepositoryRows.one(persistence.nextMonthlySequence(ownerId, prefix));
+    String date = batchEffectiveDate.format(BATCH_DATE);
+    String prefix = "NEW" + date + "-";
+    Integer next = com.aiquestion.repository.RepositoryRows.one(persistence.nextDailySequence(ownerId, prefix));
     int sequence = next == null ? 1 : next;
     String batchCode = prefix + String.format("%03d", sequence);
     var batch = new GeneratedId();
@@ -169,7 +169,7 @@ public class PreOnboardingIntegrationService {
         if (parsed != null) return parsed;
       }
     }
-    return LocalDate.now();
+    return LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
   }
 
   private static LocalDate parseDate(String value) {

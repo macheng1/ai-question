@@ -26,10 +26,10 @@ public class OverdueRosterController {
   }
 
   public record Selection(LocalDate start, LocalDate end, Long trainingId, Long departmentId, String category,
-                          List<String> records, List<String> recipients, Long employeeId) {
+                          List<String> records, List<String> recipients, Long employeeId, LocalDate inviteStart, LocalDate inviteEnd) {
     public Selection(LocalDate start, LocalDate end, Long trainingId, Long departmentId, String category,
         List<String> records, List<String> recipients) {
-      this(start, end, trainingId, departmentId, category, records, recipients, null);
+      this(start, end, trainingId, departmentId, category, records, recipients, null, null, null);
     }
   }
 
@@ -41,8 +41,9 @@ public class OverdueRosterController {
   public ApiResponse<List<String>> keys(@RequestParam(required = false) LocalDate start,
       @RequestParam(required = false) LocalDate end, @RequestParam(required = false) Long trainingId,
       @RequestParam(required = false) Long departmentId, @RequestParam(required = false) String category,
-      @RequestParam(required = false) Long employeeId) {
-    return ApiResponse.ok(dashboard.overdueRows(ManagementAccess.userId(), start, end, trainingId, departmentId, category, employeeId)
+      @RequestParam(required = false) Long employeeId,
+      @RequestParam(required = false) LocalDate inviteStart, @RequestParam(required = false) LocalDate inviteEnd) {
+    return ApiResponse.ok(dashboard.overdueRows(ManagementAccess.userId(), start, end, inviteStart, inviteEnd, trainingId, departmentId, category, employeeId)
         .stream().map(OverdueRosterController::key).toList());
   }
 
@@ -85,7 +86,7 @@ public class OverdueRosterController {
     if (selection.records() == null || selection.records().isEmpty())
       throw new BusinessException(ErrorCode.BAD_REQUEST, "请选择逾期记录");
     var selected = new HashSet<>(selection.records());
-    var rows = dashboard.overdueRows(owner, selection.start(), selection.end(), selection.trainingId(),
+    var rows = dashboard.overdueRows(owner, selection.start(), selection.end(), selection.inviteStart(), selection.inviteEnd(), selection.trainingId(),
         selection.departmentId(), selection.category(), selection.employeeId()).stream().filter(row -> selected.contains(key(row))).toList();
     if (rows.size() != selected.size())
       throw new BusinessException(ErrorCode.BAD_REQUEST, "所选名单已变化，请刷新后重新选择");

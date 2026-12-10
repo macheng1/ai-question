@@ -5,6 +5,7 @@ import { apiClient } from "@/lib/api/client";
 import { Checkbox, Modal } from "@douyinfe/semi-ui";
 import { IconDownload } from "@douyinfe/semi-icons";
 import { exportDashboardRows } from "../api";
+import { reportFilters } from "../report";
 import { useCompactViewport } from "@/lib/hooks/useCompactViewport";
 import { formatStudyDuration, formatDuration } from "@/lib/duration";
 import {
@@ -82,8 +83,7 @@ export function DashboardDetails({
   const [selected, setSelected] = useState<string[]>([]);
   const [selecting, setSelecting] = useState(false);
   const [emailOpen, setEmailOpen] = useState(false);
-  const { start, end, trainingId, departmentId, employeeId, category } = query;
-  const filters = { start, end, trainingId, departmentId, employeeId, category };
+  const filters = reportFilters(query);
   const [notifyFailures, setNotifyFailures] = useState<{ employeeId: number; name: string; reason: string }[]>([]);
   const [notifying, setNotifying] = useState(false);
   async function notifyLearners() {

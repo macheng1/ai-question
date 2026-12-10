@@ -9,7 +9,7 @@ import org.apache.ibatis.annotations.Param;
 public interface PreOnboardingIntegrationRepository {
   List<Map<String, Object>> findEnterpriseConfig(@Param("enterpriseId") long enterpriseId);
   List<Map<String, Object>> findBatchByCode(@Param("enterpriseId") long enterpriseId, @Param("batchCode") String batchCode);
-  List<Integer> nextMonthlySequence(@Param("enterpriseId") long enterpriseId, @Param("prefix") String prefix);
+  List<Integer> nextDailySequence(@Param("enterpriseId") long enterpriseId, @Param("prefix") String prefix);
   int insertBatch(@Param("enterpriseId") long enterpriseId, @Param("sourceSystem") String sourceSystem, @Param("batchCode") String batchCode, @Param("total") int total, @Param("generated") GeneratedId generated);
   int updateBatchCounts(@Param("batchId") long batchId, @Param("created") int created, @Param("updated") int updated, @Param("unchanged") int unchanged, @Param("failed") int failed);
   int completeBatch(@Param("batchId") long batchId, @Param("status") String status);

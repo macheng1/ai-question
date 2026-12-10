@@ -12,15 +12,32 @@ import org.junit.jupiter.api.Test;
 
 class PreOnboardingIntegrationServiceTest {
   @Test
+  void batchSequenceUsesSeparateDailyPrefixesAndPreservesMoreThanThreeDigits() {
+    var repository = mock(PreOnboardingIntegrationRepository.class);
+    when(repository.findEnterpriseConfig(11L)).thenReturn(List.of(Map.of("id", 21L)));
+    when(repository.nextDailySequence(11L, "NEW20261220-")).thenReturn(List.of(1000));
+    when(repository.nextDailySequence(11L, "NEW20261221-")).thenReturn(List.of(1));
+    doAnswer(invocation -> {
+      invocation.<GeneratedId>getArgument(4).setId(31L);
+      return 1;
+    }).when(repository).insertBatch(eq(11L), eq("HR"), anyString(), eq(1), any());
+    var service = new PreOnboardingIntegrationService(repository, mock(RequiredTrainingAssignmentService.class), 11L, "key", "");
+    var first = service.push("HR", List.of(new PreOnboardingIntegrationService.EmployeeInput(null, "无效", "bad", null, null, "2026-12-20")));
+    var second = service.push("HR", List.of(new PreOnboardingIntegrationService.EmployeeInput(null, "无效", "bad", null, null, "2026-12-21")));
+    assertEquals("NEW20261220-1000", first.data().get("batchCode"));
+    assertEquals("NEW20261221-001", second.data().get("batchCode"));
+  }
+
+  @Test
   void existingPhoneReturnsUnchangedWithoutUpdatingOrAssigning() {
     var repository = mock(PreOnboardingIntegrationRepository.class);
     var assignments = mock(RequiredTrainingAssignmentService.class);
     when(repository.findEnterpriseConfig(11L)).thenReturn(List.of(Map.of("id", 21L)));
-    when(repository.nextMonthlySequence(eq(11L), eq("NEW202612-"))).thenReturn(List.of(1));
+    when(repository.nextDailySequence(eq(11L), eq("NEW20261220-"))).thenReturn(List.of(1));
     doAnswer(invocation -> {
       invocation.<GeneratedId>getArgument(4).setId(31L);
       return 1;
-    }).when(repository).insertBatch(eq(11L), eq("HR"), eq("NEW202612-001"), eq(1), any());
+    }).when(repository).insertBatch(eq(11L), eq("HR"), eq("NEW20261220-001"), eq(1), any());
     var existing = new LinkedHashMap<String, Object>();
     existing.put("id", 41L);
     existing.put("dataSource", "THIRD_PARTY");
@@ -31,6 +48,7 @@ class PreOnboardingIntegrationServiceTest {
         null, "张三", "13800138000", "new@example.com", "E1001", "2026-12-20")));
 
     assertEquals(1, response.data().get("unchanged"));
+    assertEquals("NEW20261220-001", response.data().get("batchCode"));
     assertEquals("UNCHANGED", ((List<?>) response.data().get("items")).stream()
         .map(Map.class::cast).findFirst().orElseThrow().get("result"));
     verify(repository, never()).insertEmployee(anyLong(), anyLong(), anyString(), anyString(), any(), any(), anyString(), anyString(), any());
@@ -43,11 +61,11 @@ class PreOnboardingIntegrationServiceTest {
     var repository = mock(PreOnboardingIntegrationRepository.class);
     var assignments = mock(RequiredTrainingAssignmentService.class);
     when(repository.findEnterpriseConfig(11L)).thenReturn(List.of(Map.of("id", 21L)));
-    when(repository.nextMonthlySequence(eq(11L), eq("NEW202612-"))).thenReturn(List.of(1));
+    when(repository.nextDailySequence(eq(11L), eq("NEW20261220-"))).thenReturn(List.of(1));
     doAnswer(invocation -> {
       invocation.<GeneratedId>getArgument(4).setId(31L);
       return 1;
-    }).when(repository).insertBatch(eq(11L), eq("HR"), eq("NEW202612-001"), eq(2), any());
+    }).when(repository).insertBatch(eq(11L), eq("HR"), eq("NEW20261220-001"), eq(2), any());
     doAnswer(invocation -> {
       invocation.<GeneratedId>getArgument(8).setId(41L);
       return 1;
@@ -61,6 +79,6 @@ class PreOnboardingIntegrationServiceTest {
 
     assertEquals(1, response.data().get("created"));
     assertEquals(1, response.data().get("failed"));
-    verify(assignments).assignEmployee(41L, 11L, "NEW202612-001");
+    verify(assignments).assignEmployee(41L, 11L, "NEW20261220-001");
   }
 }

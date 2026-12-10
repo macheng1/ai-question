@@ -8,10 +8,21 @@
     <if test="filters.containsKey('category')">AND t.category=#{filters.category}</if>
   </sql>
   <sql id="conditions"><include refid="baseConditions"/>
-    <if test="filters.containsKey('departmentId') or filters.containsKey('employeeId')">
+    <if test="filters.containsKey('departmentId') or filters.containsKey('employeeId') or filters.containsKey('inviteStart') or filters.containsKey('inviteEnd')">
       AND EXISTS(SELECT 1 FROM training_audience scope WHERE scope.training_id=t.id
         <if test="filters.containsKey('departmentId')">AND scope.department_id=#{filters.departmentId}</if>
         <if test="filters.containsKey('employeeId')">AND scope.employee_id=#{filters.employeeId}</if>
+        <include refid="invitationCondition"><property name="employee" value="scope.employee_id"/></include>
+      )
+    </if>
+  </sql>
+  <sql id="invitationCondition">
+    <if test="filters.containsKey('inviteStart') or filters.containsKey('inviteEnd')">
+      AND EXISTS(SELECT 1 FROM pre_onboarding_batch_item bi
+        JOIN pre_onboarding_batch b ON b.id=bi.batch_id
+        WHERE bi.employee_id=${employee} AND b.enterprise_id=#{owner} AND b.status='COMPLETED'
+        <if test="filters.containsKey('inviteStart')">AND b.created_at&gt;=#{filters.inviteStart}</if>
+        <if test="filters.containsKey('inviteEnd')">AND b.created_at&lt;#{filters.inviteEnd}</if>
       )
     </if>
   </sql>
@@ -95,6 +106,7 @@ LEFT JOIN assessment_attempt aa ON aa.id=(SELECT MAX(x.id) FROM assessment_attem
     <include refid="baseConditions"/>
     <if test="filters.containsKey('departmentId')">AND ta.department_id=#{filters.departmentId}</if>
     <if test="filters.containsKey('employeeId')">AND ta.employee_id=#{filters.employeeId}</if>
+    <include refid="invitationCondition"><property name="employee" value="ta.employee_id"/></include>
     ORDER BY t.id DESC,ta.employee_id
   </select>
   <select id="learnerEmails" resultType="java.util.LinkedHashMap">

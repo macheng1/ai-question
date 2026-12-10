@@ -709,6 +709,45 @@ class MyBatisMigrationIntegrationTest {
     return statuses;
   }
 
+  @Test void dashboardInvitationRangeOnlyIncludesCompletedBatchesWithoutDuplicatingLearners() throws Exception {
+    long training = createTraining(null, false);
+    long batch = insert("INSERT INTO pre_onboarding_batch(enterprise_id,source_system,batch_code,status,created_at) VALUES(?,'HR','NEW20261210-001','COMPLETED','2026-12-10 23:59:59.999')", owner);
+    for (int i = 0; i < 2; i++)
+      jdbc.update("INSERT INTO pre_onboarding_batch_item(batch_id,employee_id,name,phone,result) VALUES(?,?,'测试学员',?,'UNCHANGED')", batch, employee, phone);
+    for (String tab : List.of("trainings", "learners", "learnerHours", "incomplete", "logs", "exams")) {
+      var response = mvc.perform(get("/management/dashboard").header("Authorization", authorization)
+          .param("inviteStart", "2026-12-10").param("inviteEnd", "2026-12-10").param("tab", tab))
+          .andExpect(status().isOk()).andReturn().getResponse();
+      var data = json.readTree(response.getContentAsString()).path("data").path("overview");
+      assertEquals(1, data.path("trainingCount").asInt());
+      assertEquals(1, data.path("assigned").asInt());
+    }
+    for (String batchStatus : List.of("PARTIAL", "FAILED", "PROCESSING")) {
+      jdbc.update("UPDATE pre_onboarding_batch SET status=? WHERE id=?", batchStatus, batch);
+      var response = mvc.perform(get("/management/dashboard").header("Authorization", authorization)
+          .param("inviteStart", "2026-12-10").param("inviteEnd", "2026-12-10"))
+          .andExpect(status().isOk()).andReturn().getResponse();
+      var overview = json.readTree(response.getContentAsString()).path("data").path("overview");
+      assertEquals(0, overview.path("trainingCount").asInt());
+      assertEquals(0, overview.path("assigned").asInt());
+    }
+    jdbc.update("UPDATE pre_onboarding_batch SET status='COMPLETED',created_at='2026-12-11 00:00:00' WHERE id=?", batch);
+    var outside = mvc.perform(get("/management/dashboard").header("Authorization", authorization)
+        .param("inviteStart", "2026-12-10").param("inviteEnd", "2026-12-10"))
+        .andExpect(status().isOk()).andReturn().getResponse();
+    assertEquals(0, json.readTree(outside.getContentAsString()).at("/data/overview/assigned").asInt());
+    jdbc.update("UPDATE pre_onboarding_batch SET created_at='2026-12-10 00:00:00' WHERE id=?", batch);
+    var boundary = mvc.perform(get("/management/dashboard").header("Authorization", authorization)
+        .param("inviteStart", "2026-12-10").param("inviteEnd", "2026-12-10").param("trainingId", Long.toString(training)))
+        .andExpect(status().isOk()).andReturn().getResponse();
+    assertEquals(1, json.readTree(boundary.getContentAsString()).at("/data/overview/assigned").asInt());
+    jdbc.update("UPDATE pre_onboarding_batch SET enterprise_id=? WHERE id=?", owner + 1000000, batch);
+    var foreign = mvc.perform(get("/management/dashboard").header("Authorization", authorization)
+        .param("inviteStart", "2026-12-10").param("inviteEnd", "2026-12-10"))
+        .andExpect(status().isOk()).andReturn().getResponse();
+    assertEquals(0, json.readTree(foreign.getContentAsString()).at("/data/overview/assigned").asInt());
+  }
+
   @Test void dashboardLearnerFilterScopesCountsRowsOptionsAndExports() throws Exception {
     long first = createTraining(null, false);
     long otherDepartment = insert("INSERT INTO organization_department(created_by,name) VALUES(?,'Other department')", owner);

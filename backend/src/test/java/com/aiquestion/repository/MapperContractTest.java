@@ -14,6 +14,27 @@ import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 /** Architectural contract: runtime persistence is named MyBatis statements, never arbitrary SQL. */
 class MapperContractTest {
   @Test
+  void invitationFilterBuildsTenantScopedSqlForTrainingAndLearnerQueries() throws Exception {
+    var configuration = new Configuration();
+    try (var stream = Files.newInputStream(Path.of("src/main/resources/mapper/DashboardRepository.xml"))) {
+      new XMLMapperBuilder(stream, configuration, "DashboardRepository.xml", configuration.getSqlFragments()).parse();
+    }
+    for (String statement : java.util.List.of("trainings", "rows")) {
+      var mapped = configuration.getMappedStatement("com.aiquestion.repository.DashboardRepository." + statement);
+      var filters = new java.util.HashMap<String, Object>();
+      var params = java.util.Map.of("owner", 1L, "filters", filters);
+      assertFalse(mapped.getBoundSql(params).getSql().contains("pre_onboarding_batch"));
+      filters.put("inviteStart", java.time.LocalDateTime.of(2026, 12, 10, 0, 0));
+      filters.put("inviteEnd", java.time.LocalDateTime.of(2026, 12, 11, 0, 0));
+      String sql = mapped.getBoundSql(params).getSql();
+      assertTrue(sql.contains("b.status='COMPLETED'"));
+      assertTrue(sql.contains("b.enterprise_id=?"));
+      assertTrue(sql.contains("bi.employee_id=" + (statement.equals("trainings") ? "scope.employee_id" : "ta.employee_id")));
+      assertFalse(sql.contains("${"));
+    }
+  }
+
+  @Test
   void allXmlStatementsAndRepositoryMethodsAreBound() throws Exception {
     var configuration = new Configuration();
     configuration.setMapUnderscoreToCamelCase(true);

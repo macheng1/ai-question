@@ -254,7 +254,25 @@ export function Dashboard() {
         </Tabs>
       </div>
       <Card>
-        <div className="grid items-end gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-[1.4fr_1fr_1fr_1fr_1fr_auto]">
+        <div className="grid items-end gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="min-w-0">
+            <div className="mb-2 text-sm">邀请学员培训时间</div>
+            <DatePicker
+              aria-label="邀请学员培训时间"
+              type="dateRange"
+              format="yyyy-MM-dd"
+              style={{ width: "100%" }}
+              value={draft.inviteStart && draft.inviteEnd ? [
+                new Date(`${draft.inviteStart}T00:00:00`), new Date(`${draft.inviteEnd}T00:00:00`),
+              ] : undefined}
+              onChange={value => {
+                if (Array.isArray(value) && value[0] instanceof Date && value[1] instanceof Date)
+                  setDraft(previous => ({ ...previous, inviteStart: dateText(value[0] as Date), inviteEnd: dateText(value[1] as Date) }));
+                else setDraft(previous => ({ ...previous, inviteStart: undefined, inviteEnd: undefined }));
+              }}
+            />
+            <p className="mt-1 text-xs text-slate-500">按成功接收的批次创建时间筛选（北京时间）</p>
+          </div>
           <div className="min-w-0">
             <div className="mb-2 text-sm">培训时间</div>
             <DatePicker

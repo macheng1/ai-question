@@ -50,8 +50,17 @@ public class DashboardService {
   @Transactional(readOnly = true)
   public Report report(long owner, LocalDate start, LocalDate end, Long trainingId,
       Long departmentId, String category, Long employeeId) {
+    return report(owner, start, end, null, null, trainingId, departmentId, category, employeeId);
+  }
+
+  @Transactional(readOnly = true)
+  public Report report(long owner, LocalDate start, LocalDate end, LocalDate inviteStart, LocalDate inviteEnd,
+      Long trainingId, Long departmentId, String category, Long employeeId) {
     var scope = new ArrayList<String>();
     scope.add("培训时间：" + (start == null ? "不限开始日期" : start) + " 至 " + (end == null ? "不限结束日期" : end));
+    if (inviteStart != null || inviteEnd != null)
+      scope.add("邀请学员培训时间：" + (inviteStart == null ? "不限开始日期" : inviteStart) + " 至 "
+          + (inviteEnd == null ? "不限结束日期" : inviteEnd) + "（已完成接收的批次）");
     scope.add("培训：" + optionName(repository.trainingOptions(owner), trainingId, "全部培训"));
     scope.add("分配时部门：" + optionName(repository.departmentOptions(owner), departmentId, "全部部门"));
     var categories = Map.of("UNCATEGORIZED", "未分类", "ONBOARDING", "入职培训", "SAFETY", "安全培训", "POLICY", "制度培训");
@@ -63,7 +72,7 @@ public class DashboardService {
       scope.add("学员：" + name + " · 当前部门：" + Objects.toString(learner.get("departmentName"), "未分配部门"));
       scope.add("手机号：" + Objects.toString(learner.get("phone"), "未填写"));
     } else scope.add("学员：全部学员");
-    var data = loadDetails(owner, start, end, trainingId, departmentId, category, "trainings", "ALL", 1, 10, false, employeeId);
+    var data = loadDetails(owner, start, end, inviteStart, inviteEnd, trainingId, departmentId, category, "trainings", "ALL", 1, 10, false, employeeId);
     return new Report(data, List.copyOf(scope), employeeId != null);
   }
 
@@ -86,46 +95,88 @@ public class DashboardService {
       String status,
       int page,
       int pageSize) {
-    return loadDetails(owner, start, end, trainingId, departmentId, category, tab, status, page, pageSize, true, null);
+    return load(owner, start, end, null, null, trainingId, departmentId, category, tab, status, page, pageSize);
+  }
+
+  @Transactional(readOnly = true)
+  public Result load(long owner, LocalDate start, LocalDate end, LocalDate inviteStart, LocalDate inviteEnd,
+      Long trainingId, Long departmentId, String category, String tab, String status, int page, int pageSize) {
+    return loadDetails(owner, start, end, inviteStart, inviteEnd, trainingId, departmentId, category, tab, status, page, pageSize, true, null);
   }
 
   @Transactional(readOnly = true)
   public List<Map<String, Object>> exportLogs(long owner, LocalDate start, LocalDate end,
       Long trainingId, Long departmentId, String category, String status) {
-    return loadDetails(owner, start, end, trainingId, departmentId, category, "logs", status, 1, 10, false, null).rows();
+    return exportLogs(owner, start, end, null, null, trainingId, departmentId, category, status);
+  }
+
+  @Transactional(readOnly = true)
+  public List<Map<String, Object>> exportLogs(long owner, LocalDate start, LocalDate end, LocalDate inviteStart, LocalDate inviteEnd,
+      Long trainingId, Long departmentId, String category, String status) {
+    return loadDetails(owner, start, end, inviteStart, inviteEnd, trainingId, departmentId, category, "logs", status, 1, 10, false, null).rows();
   }
 
   @Transactional(readOnly = true)
   public List<Map<String, Object>> exportRoster(long owner, LocalDate start, LocalDate end,
       Long trainingId, Long departmentId, String category, String status) {
-    return loadDetails(owner, start, end, trainingId, departmentId, category, "incomplete", status, 1, 10, false, null).rows();
+    return exportRoster(owner, start, end, null, null, trainingId, departmentId, category, status);
+  }
+
+  @Transactional(readOnly = true)
+  public List<Map<String, Object>> exportRoster(long owner, LocalDate start, LocalDate end, LocalDate inviteStart, LocalDate inviteEnd,
+      Long trainingId, Long departmentId, String category, String status) {
+    return loadDetails(owner, start, end, inviteStart, inviteEnd, trainingId, departmentId, category, "incomplete", status, 1, 10, false, null).rows();
   }
 
   @Transactional(readOnly = true)
   public List<Map<String, Object>> overdueRows(long owner, LocalDate start, LocalDate end,
       Long trainingId, Long departmentId, String category) {
-    return loadDetails(owner, start, end, trainingId, departmentId, category, "learners", "OVERDUE", 1, 10, false, null).rows();
+    return overdueRows(owner, start, end, null, null, trainingId, departmentId, category, null);
   }
 
   @Transactional(readOnly = true)
   public Result load(long owner, LocalDate start, LocalDate end, Long trainingId, Long departmentId, String category, String tab, String status, int page, int pageSize, Long employeeId) {
-    return loadDetails(owner, start, end, trainingId, departmentId, category, tab, status, page, pageSize, true, employeeId);
+    return loadDetails(owner, start, end, null, null, trainingId, departmentId, category, tab, status, page, pageSize, true, employeeId);
+  }
+
+  @Transactional(readOnly = true)
+  public Result load(long owner, LocalDate start, LocalDate end, LocalDate inviteStart, LocalDate inviteEnd,
+      Long trainingId, Long departmentId, String category, String tab, String status, int page, int pageSize, Long employeeId) {
+    return loadDetails(owner, start, end, inviteStart, inviteEnd, trainingId, departmentId, category, tab, status, page, pageSize, true, employeeId);
   }
 
   @Transactional(readOnly = true)
   public List<Map<String, Object>> exportLogs(long owner, LocalDate start, LocalDate end, Long trainingId, Long departmentId, String category, String status, Long employeeId) {
-    return loadDetails(owner, start, end, trainingId, departmentId, category, "logs", status, 1, 10, false, employeeId).rows();
+    return exportLogs(owner, start, end, null, null, trainingId, departmentId, category, status, employeeId);
+  }
+
+  @Transactional(readOnly = true)
+  public List<Map<String, Object>> exportLogs(long owner, LocalDate start, LocalDate end, LocalDate inviteStart, LocalDate inviteEnd,
+      Long trainingId, Long departmentId, String category, String status, Long employeeId) {
+    return loadDetails(owner, start, end, inviteStart, inviteEnd, trainingId, departmentId, category, "logs", status, 1, 10, false, employeeId).rows();
   }
 
   @Transactional(readOnly = true)
   public List<Map<String, Object>> exportRoster(long owner, LocalDate start, LocalDate end, Long trainingId, Long departmentId, String category, String status, Long employeeId) {
-    return loadDetails(owner, start, end, trainingId, departmentId, category, "incomplete", status, 1, 10, false, employeeId).rows();
+    return exportRoster(owner, start, end, null, null, trainingId, departmentId, category, status, employeeId);
+  }
+
+  @Transactional(readOnly = true)
+  public List<Map<String, Object>> exportRoster(long owner, LocalDate start, LocalDate end, LocalDate inviteStart, LocalDate inviteEnd,
+      Long trainingId, Long departmentId, String category, String status, Long employeeId) {
+    return loadDetails(owner, start, end, inviteStart, inviteEnd, trainingId, departmentId, category, "incomplete", status, 1, 10, false, employeeId).rows();
   }
 
   @Transactional(readOnly = true)
   public List<Map<String, Object>> overdueRows(long owner, LocalDate start, LocalDate end,
       Long trainingId, Long departmentId, String category, Long employeeId) {
-    return loadDetails(owner, start, end, trainingId, departmentId, category, "learners", "OVERDUE", 1, 10, false, employeeId).rows();
+    return overdueRows(owner, start, end, null, null, trainingId, departmentId, category, employeeId);
+  }
+
+  @Transactional(readOnly = true)
+  public List<Map<String, Object>> overdueRows(long owner, LocalDate start, LocalDate end, LocalDate inviteStart, LocalDate inviteEnd,
+      Long trainingId, Long departmentId, String category, Long employeeId) {
+    return loadDetails(owner, start, end, inviteStart, inviteEnd, trainingId, departmentId, category, "learners", "OVERDUE", 1, 10, false, employeeId).rows();
   }
 
   public Map<Long,String> learnerEmails(long owner, Set<Long> ids) {
@@ -136,10 +187,11 @@ public class DashboardService {
     return emails;
   }
 
-  private Result loadDetails(long owner, LocalDate start, LocalDate end, Long trainingId,
+  private Result loadDetails(long owner, LocalDate start, LocalDate end, LocalDate inviteStart, LocalDate inviteEnd, Long trainingId,
       Long departmentId, String category, String tab, String status, int page, int pageSize,
       boolean paginate, Long employeeId) {
     if (start != null && end != null && start.isAfter(end)) fail("开始日期不能晚于结束日期");
+    if (inviteStart != null && inviteEnd != null && inviteStart.isAfter(inviteEnd)) fail("邀请学员培训开始日期不能晚于结束日期");
     if (page < 1 || page > 1000000 || !Set.of(10, 20, 50).contains(pageSize)) fail("分页参数无效");
     if (!Set.of("trainings", "learnerHours", "learners", "incomplete", "exams", "logs").contains(tab))
       fail("明细类型无效");
@@ -152,6 +204,8 @@ public class DashboardService {
     if (employeeId != null) filters.put("employeeId", employeeId);
     if (start != null) filters.put("start", databaseDay(start));
     if (end != null) filters.put("end", databaseDay(end.plusDays(1)));
+    if (inviteStart != null) filters.put("inviteStart", databaseDay(inviteStart));
+    if (inviteEnd != null) filters.put("inviteEnd", databaseDay(inviteEnd.plusDays(1)));
     if (trainingId != null) filters.put("trainingId", trainingId);
     if (departmentId != null) filters.put("departmentId", departmentId);
     if (category != null && !category.isBlank()) filters.put("category", category);

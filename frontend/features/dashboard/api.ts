@@ -14,10 +14,10 @@ export const exportDashboardReport = (query: DashboardQuery) =>
   });
 
 export const exportDashboardRows = (query: DashboardQuery) => {
-  const { start, end, trainingId, departmentId, employeeId, category, status } = query;
+  const { status } = query;
   const roster = query.tab === "incomplete";
   return apiClient.download(roster ? "/management/dashboard/incomplete/export" : "/management/dashboard/logs/export", {
-    params: { start, end, trainingId, departmentId, employeeId, category, status },
+    params: { ...reportFilters(query), status },
     filename: roster ? "未完成人员名单.xlsx" : "学习日志.xlsx",
   });
 };

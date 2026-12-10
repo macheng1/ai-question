@@ -138,7 +138,7 @@ X-API-Key: <由 E-learning 通过安全渠道提供的 API Key>
 | `employees[].employeeNo` | String | 否 | 工号或人员编号 |
 | `employees[].effectiveDate` | String | 否 | 预计入职日期，格式 `yyyy-MM-dd` |
 
-批次编号中的年月优先使用请求内第一条有效的 `effectiveDate`；请求未提供有效日期时使用系统当前年月。每个人员的 `effectiveDate` 同时写入批次明细。
+批次编号中的年月日优先使用请求内第一条有效的 `effectiveDate`；请求未提供有效日期时使用系统当前日期（北京时间）。每个人员的 `effectiveDate` 同时写入批次明细。
 
 ### 3.4 字段校验
 
@@ -190,7 +190,7 @@ sourceSystem + externalUserId
 本系统生成的人员身份标识示例：
 
 ```text
-AIQ-NEW202608-001-000001
+AIQ-NEW20260810-001-000001
 ```
 
 第三方无需回传该标识；如果第三方后续能够保存并传递，系统可以将其作为辅助关联信息，但当前方案不依赖第三方回传该字段。
@@ -209,23 +209,25 @@ AIQ-NEW202608-001-000001
 
 ### 5.2 批次编号
 
-批次编号采用「年月 + 当月序号」规则：
+批次编号采用「年月日 + 当日序号」规则：
 
 ```text
-NEW + yyyyMM + 当月三位序号
+NEW + yyyyMMdd + "-" + 当日序号（至少三位）
 ```
 
 示例：
 
 ```text
-NEW202608-001
-NEW202608-002
-NEW202609-001
+NEW20260810-001
+NEW20260810-002
+NEW20260811-001
 ```
 
-同一个月可以存在多个批次，序号从 `001` 开始递增。
+同一企业同一天可以存在多个批次，每天序号从 `001` 开始递增。
 
 批次编号与批次创建时间同时保存。批次编号用于业务查询，创建时间用于系统排序和审计。
+
+历史年月格式批次号保持原样。后台概览的「邀请学员培训时间」按批次实际接收创建时间（北京时间）筛选，包含所选结束日；仅纳入批次整体状态为 `COMPLETED` 的人员。该筛选与批次号使用的 `effectiveDate` 相互独立，可与原有培训时间条件组合；未选择邀请时间时不限制批次。概览、明细、Excel/PDF 导出及逾期名单操作沿用相同筛选条件。
 
 ### 5.3 批次处理结果
 
@@ -248,7 +250,7 @@ NEW202609-001
 ```json
 {
   "success": true,
-  "batchCode": "NEW202608-001",
+  "batchCode": "NEW20260810-001",
   "total": 2,
   "created": 2,
   "updated": 0,
@@ -256,14 +258,14 @@ NEW202609-001
   "items": [
     {
       "externalUserId": "HR-10001",
-      "localUserIdentity": "AIQ-NEW202608-001-000001",
+      "localUserIdentity": "AIQ-NEW20260810-001-000001",
       "name": "张三",
       "phone": "13800000000",
       "result": "CREATED"
     },
     {
       "externalUserId": "HR-10002",
-      "localUserIdentity": "AIQ-NEW202608-001-000002",
+      "localUserIdentity": "AIQ-NEW20260810-001-000002",
       "name": "李四",
       "phone": "13900000000",
       "result": "CREATED"
@@ -291,7 +293,7 @@ NEW202609-001
 ```json
 {
   "success": true,
-  "batchCode": "NEW202608-001",
+  "batchCode": "NEW20260810-001",
   "total": 2,
   "created": 1,
   "updated": 0,
@@ -299,7 +301,7 @@ NEW202609-001
   "items": [
     {
       "externalUserId": "HR-10001",
-      "localUserIdentity": "AIQ-NEW202608-001-000001",
+      "localUserIdentity": "AIQ-NEW20260810-001-000001",
       "result": "CREATED"
     },
     {
@@ -412,11 +414,11 @@ E-learning 不等待整个导入批次的所有人员完成，而是分别判断
 
 ```json
 {
-  "requestId": "AIQ-RESULT-NEW202608-001-000001",
-  "batchCode": "NEW202608-001",
+  "requestId": "AIQ-RESULT-NEW20260810-001-000001",
+  "batchCode": "NEW20260810-001",
   "userIdentity": {
     "externalUserId": "HR-10001",
-    "localUserIdentity": "AIQ-NEW202608-001-000001",
+    "localUserIdentity": "AIQ-NEW20260810-001-000001",
     "name": "张三",
     "phone": "13800000000"
   },
@@ -449,7 +451,7 @@ E-learning 不等待整个导入批次的所有人员完成，而是分别判断
 ```json
 {
   "success": true,
-  "requestId": "AIQ-RESULT-NEW202608-001-000001"
+  "requestId": "AIQ-RESULT-NEW20260810-001-000001"
 }
 ```
 

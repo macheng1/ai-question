@@ -5,6 +5,8 @@ export type DashboardStatus =
 export type DashboardFilters = {
   start?: string;
   end?: string;
+  inviteStart?: string;
+  inviteEnd?: string;
   employeeId?: number;
   trainingId?: number;
   departmentId?: number;

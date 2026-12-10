@@ -7,8 +7,8 @@
   <select id="findBatchByCode" resultType="java.util.LinkedHashMap">
     SELECT id,batch_code batchCode FROM pre_onboarding_batch WHERE enterprise_id=#{enterpriseId} AND batch_code=#{batchCode}
   </select>
-  <select id="nextMonthlySequence" resultType="java.lang.Integer">
-    SELECT COALESCE(MAX(CAST(RIGHT(batch_code,3) AS UNSIGNED)),0)+1 AS next_sequence FROM pre_onboarding_batch WHERE enterprise_id=#{enterpriseId} AND batch_code LIKE CONCAT(#{prefix},'%') FOR UPDATE
+  <select id="nextDailySequence" resultType="java.lang.Integer">
+    SELECT COALESCE(MAX(CAST(SUBSTRING(batch_code,CHAR_LENGTH(#{prefix})+1) AS UNSIGNED)),0)+1 AS next_sequence FROM pre_onboarding_batch WHERE enterprise_id=#{enterpriseId} AND batch_code LIKE CONCAT(#{prefix},'%') FOR UPDATE
   </select>
   <insert id="insertBatch" useGeneratedKeys="true" keyProperty="generated.id" keyColumn="id">
     INSERT INTO pre_onboarding_batch(enterprise_id,source_system,batch_code,total_count) VALUES(#{enterpriseId},#{sourceSystem},#{batchCode},#{total})

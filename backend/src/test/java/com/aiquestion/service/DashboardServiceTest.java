@@ -11,6 +11,24 @@ import org.junit.jupiter.api.Test;
 
 class DashboardServiceTest {
   @Test
+  void invitationRangeIsIndependentAndSharedByDetailsAndExports() {
+    var repo = mock(DashboardRepository.class);
+    var service = new DashboardService(repo);
+    var day = LocalDate.of(2026, 12, 10);
+    service.load(1, null, null, day, day, null, null, null, "learners", "ALL", 1, 10, null);
+    service.exportLogs(1, null, null, day, day, null, null, null, "ALL", null);
+    service.exportRoster(1, null, null, day, day, null, null, null, "ALL", null);
+    service.overdueRows(1, null, null, day, day, null, null, null, null);
+    service.report(1, null, null, day, day, null, null, null, null);
+    verify(repo, times(5)).rows(eq(1L), argThat(filters ->
+        day.atStartOfDay().equals(filters.get("inviteStart"))
+        && day.plusDays(1).atStartOfDay().equals(filters.get("inviteEnd"))
+        && !filters.containsKey("start") && !filters.containsKey("end")));
+    assertThrows(BusinessException.class, () -> service.load(1, null, null, day, day.minusDays(1),
+        null, null, null, "learners", "ALL", 1, 10, null));
+  }
+
+  @Test
   void dateFilterUsesDatabaseLocalDayBoundaries() {
     var repo = mock(DashboardRepository.class);
     when(repo.rows(eq(1L), any())).thenReturn(List.of());

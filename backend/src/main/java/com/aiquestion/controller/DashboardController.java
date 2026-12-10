@@ -31,6 +31,8 @@ public class DashboardController {
 
   @GetMapping("/logs/export")
   public ResponseEntity<byte[]> exportLogs(
+      @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate inviteStart,
+      @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate inviteEnd,
       @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate start,
       @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate end,
       @RequestParam(required = false) Long trainingId,
@@ -38,7 +40,7 @@ public class DashboardController {
       @RequestParam(required = false) Long employeeId,
       @RequestParam(required = false) String category,
       @RequestParam(defaultValue = "ALL") String status) throws IOException {
-    var rows = service.exportLogs(ManagementAccess.userId(), start, end, trainingId, departmentId, category, status, employeeId);
+    var rows = service.exportLogs(ManagementAccess.userId(), start, end, inviteStart, inviteEnd, trainingId, departmentId, category, status, employeeId);
     return ResponseEntity.ok()
         .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
             .filename("学习日志.xlsx", StandardCharsets.UTF_8).build().toString())
@@ -48,13 +50,15 @@ public class DashboardController {
 
   @GetMapping("/report/export")
   public ResponseEntity<byte[]> exportReport(
+      @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate inviteStart,
+      @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate inviteEnd,
       @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate start,
       @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate end,
       @RequestParam(required = false) Long trainingId,
       @RequestParam(required = false) Long departmentId,
       @RequestParam(required = false) String category,
       @RequestParam(required = false) Long employeeId) throws IOException {
-    var report = service.report(ManagementAccess.userId(), start, end, trainingId, departmentId, category, employeeId);
+    var report = service.report(ManagementAccess.userId(), start, end, inviteStart, inviteEnd, trainingId, departmentId, category, employeeId);
     return ResponseEntity.ok()
         .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
             .filename(employeeId == null ? "企业培训报告.pdf" : "个人培训报告.pdf", StandardCharsets.UTF_8).build().toString())
@@ -65,6 +69,8 @@ public class DashboardController {
 
   @GetMapping("/incomplete/export")
   public ResponseEntity<byte[]> exportRoster(
+      @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate inviteStart,
+      @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate inviteEnd,
       @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate start,
       @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate end,
       @RequestParam(required = false) Long trainingId,
@@ -72,7 +78,7 @@ public class DashboardController {
       @RequestParam(required = false) Long employeeId,
       @RequestParam(required = false) String category,
       @RequestParam(defaultValue = "ALL") String status) throws IOException {
-    var rows = service.exportRoster(ManagementAccess.userId(), start, end, trainingId, departmentId, category, status, employeeId);
+    var rows = service.exportRoster(ManagementAccess.userId(), start, end, inviteStart, inviteEnd, trainingId, departmentId, category, status, employeeId);
     return ResponseEntity.ok()
         .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
             .filename("未完成人员名单.xlsx", StandardCharsets.UTF_8).build().toString())
@@ -82,6 +88,8 @@ public class DashboardController {
 
   @GetMapping
   public ApiResponse<DashboardService.Result> load(
+      @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate inviteStart,
+      @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate inviteEnd,
       @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
           LocalDate start,
       @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate end,
@@ -98,6 +106,8 @@ public class DashboardController {
             ManagementAccess.userId(),
             start,
             end,
+            inviteStart,
+            inviteEnd,
             trainingId,
             departmentId,
             category,
