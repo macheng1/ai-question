@@ -77,7 +77,7 @@ public final class DashboardPdfExporter {
         {"培训完成率",percent(o.completionRate()),"已完成 "+o.completed()+" / 应完成 "+o.assigned()},
         {"有效学习时长",DurationText.hours(o.studiedHours()),"累计有效学习时间"},
         {"考试通过率",percent(o.passRate()),"通过 "+o.passed()+" / 应考 "+o.examAssigned()},
-        {"逾期未完成率",o.assigned()==0?"—":percent(o.overdue()*100.0/o.assigned()),"逾期未完成 "+o.overdue()+" / 应完成 "+o.assigned()}
+        {"逾期需跟进率",o.assigned()==0?"—":percent(o.overdue()*100.0/o.assigned()),"逾期需跟进 "+o.overdue()+" / 应完成 "+o.assigned()}
       };
       ensure(430);
       float gap=10,cw=(CW-2*gap)/3,top=y;
@@ -124,10 +124,10 @@ public final class DashboardPdfExporter {
       for(String note:List.of(
         "培训时间：按培训开始日期筛选；未设置开始日期时按创建日期。",
         "应完成人次：每位学员每场培训计 1 人次。个人报告中对应应完成课程数。",
-        "培训完成：完成学习且通过关联考试；无考试时只看学习。完成率 = 已完成 ÷ 应完成。",
+        "培训完成：学完材料且已提交关联考试答卷；无考试时只看学习。完成率 = 已完成 ÷ 应完成。",
         "考试通过率：通过人次 ÷ 应考人次，按最近一次考试记录判断；未考和待批阅计入分母。",
-        "逾期未完成：超过培训截止时间仍未学完（含未开始），或超过考试截止时间仍未通过，每人每场去重；待批阅不算考试逾期。",
-        report.personal() ? "逾期未完成率 = 逾期未完成课程数 ÷ 应完成课程数。" : "逾期未完成率 = 逾期未完成人次 ÷ 应完成人次。",
+        "逾期需跟进：超过培训截止时间仍未学完（含未开始），或超过考试截止时间仍未通过，每人每场去重；待批阅不算考试逾期。",
+        report.personal() ? "逾期需跟进率 = 逾期需跟进课程数 ÷ 应完成课程数。" : "逾期需跟进率 = 逾期需跟进人次 ÷ 应完成人次。",
         "进行中：已有学习或答题记录但尚未完成；没有记录计为未开始。",
         "有效学习时长：累计视频和材料的有效学习时间，按时、分、秒显示。",
         "本报告仅包含筛选范围内的数据。没有统计分母时比例显示为 —，不表示 0%。")) paragraph(note,9,MUTED,15);

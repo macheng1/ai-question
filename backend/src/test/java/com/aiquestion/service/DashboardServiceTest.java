@@ -109,10 +109,11 @@ class DashboardServiceTest {
   }
 
   @Test
-  void completedLearningDoesNotCompleteFailedExamAndOverdueIsDeduplicated() {
+  void failedSubmissionCompletesTrainingAndRemainsEligibleForOverdueFollowUp() {
     var repo = mock(DashboardRepository.class);
     var row = row();
     row.put("assessmentId", 9L);
+    row.put("attemptId", 10L);
     row.put("attemptStatus", "SUBMITTED");
     row.put("passed", false);
     row.put("completedUnits", 0L);
@@ -128,12 +129,29 @@ class DashboardServiceTest {
     row.put("completedUnits", 1L);
     result =
         new DashboardService(repo).load(1, null, null, null, null, null, "learners", "ALL", 1, 10);
-    assertEquals(0, result.overview().completed());
+    assertEquals(1, result.overview().completed());
+    assertEquals(1, result.overview().overdue());
+    assertEquals("FAILED", result.rows().get(0).get("examStatus"));
     row.put("passed", true);
     result =
         new DashboardService(repo).load(1, null, null, null, null, null, "learners", "ALL", 1, 10);
     assertEquals(1, result.overview().completed());
     assertEquals(0, result.overview().overdue());
+  }
+
+  @Test
+  void retakeInProgressKeepsOriginalCompletionAndStaysOffIncompleteRoster() {
+    var repo = mock(DashboardRepository.class);
+    var item = row();
+    item.put("assessmentId", 9L);
+    item.put("attemptStatus", "IN_PROGRESS");
+    item.put("firstSubmittedAt", java.sql.Timestamp.from(Instant.parse("2026-10-10T03:00:00Z")));
+    when(repo.rows(eq(1L), any())).thenReturn(List.of(item));
+    var service = new DashboardService(repo);
+    var result = service.load(1, null, null, null, null, null, "learners", "COMPLETED", 1, 10);
+    assertEquals(1, result.total());
+    assertEquals("2026-10-10T03:00:00Z", result.rows().get(0).get("completedAt"));
+    assertEquals(0, service.load(1, null, null, null, null, null, "incomplete", "ALL", 1, 10).total());
   }
 
   @Test
@@ -150,7 +168,7 @@ class DashboardServiceTest {
     var result = new DashboardService(repo).load(1, null, null, null, null, null, "exams", "ALL", 1, 10);
     assertEquals("PENDING_REVIEW", result.rows().get(0).get("examStatus"));
     assertNull(result.rows().get(0).get("score"));
-    assertEquals(0, result.overview().completed());
+    assertEquals(1, result.overview().completed());
     assertEquals(0, result.overview().overdue());
   }
 
@@ -245,22 +263,22 @@ class DashboardServiceTest {
     var overview = result.overview();
     assertEquals(2, overview.trainingCount());
     assertEquals(3, overview.assigned());
-    assertEquals(1, overview.completed());
-    assertEquals(33.3, overview.completionRate());
+    assertEquals(2, overview.completed());
+    assertEquals(66.7, overview.completionRate());
     assertEquals(1.5, overview.studiedHours());
     assertEquals(3, overview.examAssigned());
     assertEquals(1, overview.passed());
     assertEquals(33.3, overview.passRate());
     assertEquals(1, overview.overdue());
-    assertEquals(1, overview.inProgress());
+    assertEquals(0, overview.inProgress());
     assertEquals(1, overview.notStarted());
     assertEquals(2, result.departments().size());
     assertEquals(4L, result.departments().get(0).get("id"));
-    assertEquals(50.0, result.departments().get(0).get("rate"));
+    assertEquals(100.0, result.departments().get(0).get("rate"));
     assertEquals(0.0, result.departments().get(1).get("rate"));
     assertEquals(30, result.trend().size());
-    assertEquals(Map.of("date", today.toString(), "count", 1L), result.trend().get(29));
-    assertEquals(0L, result.trend().get(28).get("count"));
+    assertEquals(Map.of("date", today.toString(), "count", 0L), result.trend().get(29));
+    assertEquals(2L, result.trend().get(28).get("count"));
   }
 
   @Test

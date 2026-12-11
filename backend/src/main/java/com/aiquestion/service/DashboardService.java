@@ -318,11 +318,12 @@ public class DashboardService {
         Instant.now().toString());
   }
 
-  static boolean overallComplete(Map<String,Object> row, String learning) {
-    return "COMPLETED".equals(learning) && (row.get("assessmentId") == null || passedExam(row));
+  private static boolean overallComplete(Map<String,Object> row, String learning) {
+    return "COMPLETED".equals(learning) && (row.get("assessmentId") == null || row.get("firstSubmittedAt") != null
+        || "SUBMITTED".equals(row.get("attemptStatus")) || "PENDING_REVIEW".equals(row.get("attemptStatus")));
   }
 
-  private static boolean passedExam(Map<String,Object> row) {
+  static boolean passedExam(Map<String,Object> row) {
     return "SUBMITTED".equals(row.get("attemptStatus")) && flag(row.get("passed"));
   }
 
@@ -379,7 +380,7 @@ public class DashboardService {
     var completedAt = later(date(row.get("videoCompletedAt")), date(row.get("readingCompletedAt")));
     if (number(row, "totalUnits") == 0) completedAt = date(row.get("confirmedAt"));
     if (row.get("assessmentId") != null)
-      completedAt = later(completedAt, date(row.get(row.get("reviewedAt") == null ? "submittedAt" : "reviewedAt")));
+      completedAt = later(completedAt, date(row.getOrDefault("firstSubmittedAt", row.get("submittedAt"))));
     row.put(
         "completedAt",
         complete && completedAt != null ? completedAt.toInstant(ZoneOffset.UTC).toString() : null);

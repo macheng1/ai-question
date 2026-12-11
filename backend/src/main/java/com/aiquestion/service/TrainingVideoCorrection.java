@@ -78,7 +78,8 @@ public class TrainingVideoCorrection {
         for (var p : repository.progress(videoId)) seconds.put(p.sessionId(), p.seconds());
         var credits = new ArrayList<Credit>();
         for (var row : dashboard.rows(owner, Map.of("trainingId", training))) {
-            if (!DashboardService.overallComplete(row, DashboardService.learningStatus(row))) continue;
+            if (!"COMPLETED".equals(DashboardService.learningStatus(row))) continue;
+            if (row.get("assessmentId") != null && !DashboardService.passedExam(row)) continue;
             long session = ((Number)row.get("sessionId")).longValue();
             double before = seconds.getOrDefault(session, 0d);
             double after = Math.max(duration, before);

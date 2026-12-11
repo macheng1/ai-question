@@ -34,7 +34,7 @@ export function OverdueEmailDialog({ records, filters, onClose }: {
     } catch (e) { setError(e instanceof Error ? e.message : "发送失败"); }
     finally { sending.current = false; setBusy(false); }
   }
-  return <Modal title="发送逾期未完成人员清单" visible onCancel={onClose} closable={!busy}
+  return <Modal title="发送逾期需跟进人员清单" visible onCancel={onClose} closable={!busy}
     maskClosable={false} closeOnEsc={!busy} footer={<>
       <Button disabled={busy} onClick={onClose}>取消</Button>
       <Button theme="solid" loading={busy} disabled={!recipients.length || busy} onClick={send}>发送</Button>

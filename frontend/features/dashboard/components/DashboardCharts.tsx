@@ -89,7 +89,7 @@ export function DashboardCharts({
           </>
         )}
         <p className="mt-2 text-xs text-slate-500">
-          关联考试未通过的已学习人员计入进行中
+          学完材料且交过卷即算完成，及格情况见考试状态
         </p>
       </Card>
       <Card title={<span className="inline-flex items-center gap-1">部门完成情况<StatHint label="部门完成情况" text="按培训分配时的部门统计，完成率为本部门已完成人次 ÷ 应完成人次。" /></span>} className="min-w-0">
@@ -125,7 +125,7 @@ export function DashboardCharts({
           点击部门筛选 · 按分配时部门统计
         </p>
       </Card>
-      <Card title={<span className="inline-flex items-center gap-1">培训完成趋势<StatHint label="培训完成趋势" text="按完成日期统计近 30 天每天的完成人次。有考试时，取学完和通过考试中较晚的一天。" /></span>} className="min-w-0">
+      <Card title={<span className="inline-flex items-center gap-1">培训完成趋势<StatHint label="培训完成趋势" text="按完成日期统计近 30 天每天的完成人次。有考试时，取学完和首次交卷中较晚的一天。" /></span>} className="min-w-0">
         {data.trend.every((item) => item.count === 0) ? (
           <Empty className="py-12" description="最近 30 天暂无完成记录" />
         ) : (

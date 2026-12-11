@@ -93,7 +93,7 @@ public class TrainingReminderMailer {
     if (sender == null || host.isBlank() || !validEmail(from))
       throw new BusinessException(ErrorCode.BAD_REQUEST, "请先配置发件邮箱");
     var failed = new java.util.ArrayList<Failure>();
-    String filename = "逾期未完成人员清单_" + java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")) + ".xlsx";
+    String filename = "逾期需跟进人员清单_" + java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")) + ".xlsx";
     for (String address : addresses) {
       long started = start("roster", address, rows, workbook.length);
       try {
@@ -101,8 +101,8 @@ public class TrainingReminderMailer {
         var helper = new org.springframework.mail.javamail.MimeMessageHelper(message, true, "UTF-8");
         helper.setFrom(from);
         helper.setTo(address);
-        helper.setSubject("【e-learning】逾期未完成人员清单");
-        helper.setText("您好，附件为培训管理员选送的逾期未完成人员清单，共 " + rows + " 条培训记录。请查看附件中的培训名称和逾期情况。");
+        helper.setSubject("【e-learning】逾期需跟进人员清单");
+        helper.setText("您好，附件为培训管理员选送的逾期需跟进人员清单，共 " + rows + " 条培训记录。请查看附件中的培训名称和逾期情况。");
         helper.addAttachment(filename, new org.springframework.core.io.ByteArrayResource(workbook),
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
         sender.send(message);
@@ -168,7 +168,7 @@ public class TrainingReminderMailer {
     message.setSubject("【e-learning】培训逾期提醒：" + title.replaceAll("[\\r\\n]", " "));
     message.setText(
         name
-            + "，您好：\n\n您参加的以下培训仍有逾期未完成事项，请查看详情，并联系培训管理员确认后续安排。\n\n培训名称："
+            + "，您好：\n\n您参加的以下培训仍有逾期需跟进事项，请查看详情，并联系培训管理员确认后续安排。\n\n培训名称："
             + title
             + "\n逾期事项："
             + String.join("、", reasons)
