@@ -56,10 +56,17 @@ public class LaixinTokenService {
     String cached;
     try {
       cached = redis.get(CACHE_KEY, String.class);
-    } catch (RuntimeException error) {
-      log.warn("hr.oauth stage=redis_read result=error type={} message={}",
+    } catch (cn.hutool.json.JSONException error) {
+      log.warn("hr.oauth stage=redis_read result=invalid_cache type={} message={}",
           error.getClass().getSimpleName(), safeMessage(error.getMessage()));
-      throw error;
+      try {
+        redis.delete(CACHE_KEY);
+        log.info("hr.oauth stage=redis_read action=discard_invalid_cache");
+      } catch (RuntimeException deleteError) {
+        log.warn("hr.oauth stage=redis_read action=discard_invalid_cache result=error type={}",
+            deleteError.getClass().getSimpleName());
+      }
+      cached = null;
     }
     if (cached != null && !cached.isBlank()) {
       log.info("hr.oauth token_source=cache result=hit tokenPresent=true");
