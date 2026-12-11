@@ -1,0 +1,54 @@
+.page {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  min-height: 100dvh;
+  place-items: center;
+  padding: 48px 24px;
+  box-sizing: border-box;
+  background: radial-gradient(ellipse at top, #4657a8, #36459b 70%);
+}
+
+.art {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+}
+
+.art img {
+  object-fit: contain;
+  object-position: center bottom;
+  mask-image: linear-gradient(to bottom, transparent, black 18%);
+}
+
+.panel {
+  box-sizing: border-box;
+  width: min(100%, 410px);
+  padding: 38px 36px;
+  border-radius: 20px;
+  background: white;
+  box-shadow: 0 20px 64px rgb(16 25 78 / 22%);
+}
+
+.logo { width: 144px; height: auto; }
+.title { margin: 28px 0 6px; color: #17254a; font-size: 28px; font-weight: 650; }
+.intro { margin: 0 0 16px; color: #57647b; font-size: 14px; }
+.panel .submit { margin-top: 18px; background: #3749a2; }
+.panel .submit:hover { background: #2c3b88; }
+
+@media (max-aspect-ratio: 4/3) {
+  .page {
+    padding-block: clamp(20px, 5dvh, 48px) max(24vw, 18dvh);
+  }
+  .art {
+    top: auto;
+    aspect-ratio: 16 / 9;
+  }
+}
+
+@media (max-width: 680px) {
+  .page { padding-inline: 16px; }
+  .panel { padding: 26px 24px; }
+  .title { margin-top: 20px; font-size: 25px; }
+}

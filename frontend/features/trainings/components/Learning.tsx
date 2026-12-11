@@ -44,7 +44,7 @@ export function Learning({ id }: { id: string }) {
         const person = useLearnerStore.getState().user;
         if (!person?.name || !person.phone) { setError("请先登录后继续学习"); return; }
         if (data.assessmentId) {
-          const query = new URLSearchParams({ trainingId: id, name: person.name, phone: person.phone, fromLearner: "1" });
+          const query = new URLSearchParams({ trainingId: id, fromLearner: "1" });
           router.replace(`/kaoshi/${data.assessmentId}/learning?${query}`);
         } else {
           setIdentity({ name: person.name, phone: person.phone });

@@ -1,4 +1,5 @@
 "use client";
+import { EditTrainingAsset } from "./EditTrainingAsset";
 import styles from "./TrainingVideoList.module.css";
 import { DiagnosticVideoPlayer } from "./DiagnosticVideoPlayer";
 import { VideoUploadStatus, type VideoUploadRow } from "./TrainingVideoUploadDialog";
@@ -9,6 +10,7 @@ import { Button, Layout, Modal, Space, Spin, Toast, Upload } from "@douyinfe/sem
 import { forgetExpiredUploads, prepareDraftVideo } from "../video-upload";
 type Video = { id: number; title: string };
 export function TrainingVideos({ id, readOnly = false }: { id: number; readOnly?: boolean }) {
+  const [editing, setEditing] = useState<Video>();
   const [videos, setVideos] = useState<Video[]>([]);
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<VideoUploadRow[]>([]);
@@ -40,7 +42,7 @@ export function TrainingVideos({ id, readOnly = false }: { id: number; readOnly?
     catch (e) { Toast.error(e instanceof Error ? e.message : "排序失败"); await load().catch(() => {}); }
     finally { setBusy(false); }
   };
-  const remove = (video: Video) => Modal.confirm({ title: "删除视频", content: `确定删除“${video.title}”？已有学习记录的视频不能删除。`, onOk: async () => {
+  const remove = (video: Video) => Modal.confirm({ title: "删除视频", content: `确定删除“${video.title}”？删除后，该视频的学习进度也会一并清除。`, onOk: async () => {
     setBusy(true); try { await apiClient.delete(`/management/trainings/${id}/videos/${video.id}`); await load(); Toast.success("视频已删除"); }
     catch (e) { Toast.error(e instanceof Error ? e.message : "删除失败"); } finally { setBusy(false); }
   }});
@@ -82,7 +84,7 @@ export function TrainingVideos({ id, readOnly = false }: { id: number; readOnly?
         <span className="break-all">{i + 1}. {v.title}</span>
         {completed[v.id] && <VideoUploadStatus row={{ file: completed[v.id], phase: "ready", uploadedBytes: completed[v.id].size }} />}
         <Space wrap className={styles.actions}>
-          <Button theme="borderless" onClick={() => setPreview(v)}>预览</Button>
+          <Button theme="borderless" disabled={readOnly || busy} onClick={() => setEditing(v)}>编辑</Button><Button theme="borderless" onClick={() => setPreview(v)}>预览</Button>
           <Button disabled={readOnly || busy || i === 0} onClick={() => move(i, -1)}>上移</Button>
           <Button disabled={readOnly || busy || i === videos.length - 1} onClick={() => move(i, 1)}>下移</Button>
           <Button disabled={readOnly || busy} theme="borderless" type="danger" onClick={() => remove(v)}>删除</Button>
@@ -108,6 +110,7 @@ export function TrainingVideos({ id, readOnly = false }: { id: number; readOnly?
       }}>
       <Button disabled={readOnly || busy}>上传培训视频</Button>
     </Upload>
+    {editing && <EditTrainingAsset key={editing.id} kind="video" endpoint={`/management/trainings/${id}/videos/${editing.id}/edit`} originalTitle={editing.title} onClose={()=>setEditing(undefined)} onSaved={load} />}
     <Modal centered bodyStyle={{ maxHeight: "calc(100dvh - 240px)", overflowY: "auto" }} title={preview ? `视频预览：${preview.title}` : "视频预览"} visible={!!preview} onCancel={() => setPreview(null)} footer={null} style={{ width: "min(900px, 94vw)" }}>
       {preview && <div className="flex flex-col gap-3">
         {previewLoading && <div role="status" className="flex items-center gap-2 py-10"><Spin />正在加载视频…</div>}

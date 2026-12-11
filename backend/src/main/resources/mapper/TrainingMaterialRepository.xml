@@ -13,9 +13,6 @@
   <select id="lockTrainingForUpload" resultType="java.util.LinkedHashMap">
     SELECT id FROM training WHERE id=#{trainingId} FOR UPDATE
   </select>
-  <select id="countTrainingSessions" resultType="java.lang.Integer">
-    SELECT COUNT(*) FROM candidate_learning_session s JOIN training t ON (t.assessment_id=s.task_id OR t.id=s.training_id) WHERE t.id=#{trainingId} AND (s.training_id=t.id OR EXISTS (SELECT 1 FROM training_audience r WHERE r.training_id=t.id AND r.employee_id=s.employee_id))
-  </select>
   <insert id="insertMaterial" useGeneratedKeys="true" keyProperty="generated.id" keyColumn="id">
     INSERT INTO training_material(training_id,title,material_type,storage_key,page_count) VALUES(#{trainingId},#{title},#{materialType},#{storageKey},#{pageCount})
   </insert>
@@ -34,19 +31,14 @@
   <select id="lockMaterialForTiming" resultType="java.util.LinkedHashMap">
     SELECT id FROM training_material WHERE id=#{materialId} AND training_id=#{trainingId} FOR UPDATE
   </select>
-  <select id="countProgressForTiming" resultType="java.lang.Integer">
-    SELECT COUNT(*) FROM candidate_material_progress WHERE material_id=#{materialId}
-  </select>
   <update id="updateRequiredSeconds">
     UPDATE training_material_page SET required_seconds=#{requiredSeconds} WHERE material_id=#{materialId} AND page_number=#{pageNumber}
   </update>
   <select id="lockMaterialForDelete" resultType="java.util.LinkedHashMap">
     SELECT id FROM training_material WHERE id=#{materialId} AND training_id=#{trainingId} FOR UPDATE
   </select>
-  <select id="countProgressForDelete" resultType="java.lang.Integer">
-    SELECT COUNT(*) FROM candidate_material_progress WHERE material_id=#{materialId}
-  </select>
   <delete id="deleteMaterial">
     DELETE FROM training_material WHERE id=#{materialId}
   </delete>
+  <update id="renameMaterial">UPDATE training_material SET title=#{title} WHERE id=#{item} AND training_id=#{training}</update>
 </mapper>

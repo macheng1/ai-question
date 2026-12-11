@@ -179,7 +179,7 @@ public class TrainingEndpointService {
     public ApiResponse<?> delete(long id, String auth) {
         long uid = user(auth);
         service.validateDeletion(id, uid);
-        for (var material : materials.list(id)) materials.delete(id, ((Number) material.get("id")).longValue(), uid);
+        for (var material : materials.list(id)) materials.deleteForTrainingRemoval(id, ((Number) material.get("id")).longValue());
         service.delete(id, uid);
         return ApiResponse.ok(null);
     }
@@ -214,13 +214,18 @@ public class TrainingEndpointService {
     @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public ApiResponse<?> upload(long id, org.springframework.web.multipart.MultipartFile file, String auth) throws java.io.IOException {
         long uid = user(auth);
-        service.get(id, uid);
+        service.requireEditableMaterials(id, uid);
+        attachVideo(id, uid, file);
+        return ApiResponse.ok(service.learning(id, uid));
+    }
+
+    private long attachVideo(long id, long uid, org.springframework.web.multipart.MultipartFile file) throws java.io.IOException {
         var prepared = preparedVideos.consume(uid, file);
         if (prepared != null) {
-            service.addVideo(id, uid, prepared.name(), prepared.key(), TrainingVideoUploads.type(prepared.name(), prepared.size()));
+            long newId = service.addVideo(id, uid, prepared.name(), prepared.key(), TrainingVideoUploads.type(prepared.name(), prepared.size()));
             log.info("video event=upload_associate training={} upload={} object={} bytes={} result=prepared_linked",
                     id, VideoLog.id(prepared.id()), VideoLog.id(prepared.key()), prepared.size());
-            return ApiResponse.ok(service.learning(id, uid));
+            return newId;
         }
         file = videoUploads.resolve(uid, file);
         long start = System.nanoTime();
@@ -250,16 +255,16 @@ public class TrainingEndpointService {
                 });
             }
             stage = "associate";
+            long newId;
             try {
-                service.addVideo(id, uid, name.substring(0, Math.min(name.length(), 255)), key, type);
+                newId = service.addVideo(id, uid, name.substring(0, Math.min(name.length(), 255)), key, type);
             } catch (RuntimeException error) {
                 if (!transactional) cleanupVideo(key, "association_failed");
                 throw error;
             }
             log.info("video event=upload_associate training={} upload={} object={} bytes={} result=linked elapsedMs={}",
                     id, upload, object, bytes, VideoLog.elapsedMs(start));
-            stage = "load_training";
-            return ApiResponse.ok(service.learning(id, uid));
+            return newId;
         } catch (java.io.IOException | RuntimeException error) {
             log.warn("video event=upload_save training={} upload={} bytes={} stage={} result=failed error={} elapsedMs={}",
                     id, upload, bytes, stage, VideoLog.error(error), VideoLog.elapsedMs(start));
@@ -270,6 +275,36 @@ public class TrainingEndpointService {
     public org.springframework.http.ResponseEntity<org.springframework.core.io.Resource> content(long id, long video, String auth) {
         service.get(id, user(auth));
         return storage.content(service.video(id, video));
+    }
+
+    private static String materialTitle(String value) {
+        if (value == null || value.isBlank() || value.strip().length() > 255)
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "名称应为1至255个字符");
+        return value.strip();
+    }
+
+    public ApiResponse<?> editMaterial(long id, long material, String title,
+            org.springframework.web.multipart.MultipartFile file, String auth) throws java.io.IOException {
+        materials.edit(id, material, user(auth), materialTitle(title), file);
+        return ApiResponse.ok(null);
+    }
+
+    @org.springframework.transaction.annotation.Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public ApiResponse<?> editVideo(long id, long video, String title,
+            org.springframework.web.multipart.MultipartFile file, String auth) throws java.io.IOException {
+        String name = materialTitle(title);
+        long uid = user(auth);
+        var order = service.lockVideoOrderForEdit(id, video, uid);
+        if (file != null) {
+            int index = order.indexOf(video);
+            long replacement = attachVideo(id, uid, file);
+            service.removeVideo(id, video, uid);
+            video = replacement;
+            order.set(index, video);
+            service.reorderVideos(id, uid, order);
+        }
+        service.renameVideo(id, video, uid, name);
+        return ApiResponse.ok(null);
     }
 
     public ApiResponse<?> removeVideo(long id, long video, String auth) {

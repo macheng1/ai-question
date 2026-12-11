@@ -35,18 +35,15 @@ export async function checkPublicExamEligibility(
     canStart: boolean;
     pendingReview?: boolean;
     pendingAttemptId?: number;
-  }>(`/public/exams/${id}/eligibility`, data);
+  }>(`/public/exams/${id}/eligibility`);
 }
-export function getPublicExamProgress(
-  id: string,
-  data: { name: string; phone: string },
-) {
+export function getPublicExamProgress(id: string) {
   return apiClient.get<{
     inProgress: boolean;
     attemptId?: number;
     startedAt?: string;
     answers?: Array<{ question_id: number; answer_text: string }>;
-  }>(`/public/exams/${id}/progress`, data);
+  }>(`/public/exams/${id}/progress`);
 }
 export function savePublicAnswer(
   attemptId: number,

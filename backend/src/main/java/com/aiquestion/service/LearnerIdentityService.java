@@ -41,6 +41,14 @@ public class LearnerIdentityService {
         return profile;
     }
 
+    public AccountService.Profile confirmCenter(String name, String phone) {
+        CandidateLearningService.validate(name, phone);
+        var matches = persistence.findCenterCandidates(name.trim(), phone.trim());
+        if (matches.size() != 1)
+            throw new BusinessException(ErrorCode.FORBIDDEN, "无法确认学员身份，请核对姓名和手机号，或使用企业提供的培训入口");
+        return accounts.employee(matches.get(0));
+    }
+
     public void requireCandidate(AccountService.Profile employee, String name, String phone) {
         if (name == null || phone == null || !employee.name().equals(name.trim()) || !employee.phone().equals(phone.trim()))
             throw new BusinessException(ErrorCode.FORBIDDEN, "学员身份已变化，请重新确认信息");

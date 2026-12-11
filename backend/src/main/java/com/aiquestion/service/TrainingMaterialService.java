@@ -64,10 +64,7 @@ public class TrainingMaterialService {
 
     @Transactional
     public long upload(long training, long user, MultipartFile file) throws IOException {
-        trainings.get(training, user);
-        com.aiquestion.repository.RepositoryRows.one(persistence.lockTrainingForUpload(training));
-        if (com.aiquestion.repository.RepositoryRows.one(persistence.countTrainingSessions(training)) > 0)
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "已有学习记录，不能新增材料，请新建培训");
+        trainings.requireEditableMaterials(training, user);
         Ticket ticket;
         if (DESCRIPTOR.equalsIgnoreCase(file.getContentType())) {
             if (file.getSize() != 36) throw invalidTicket();
@@ -226,35 +223,50 @@ public class TrainingMaterialService {
         }
     }
 
+    @Transactional
     public void retryPreview(long training, long id, long user) {
-        trainings.get(training, user);
+        trainings.requireEditableMaterials(training, user);
         material(training, id);
         previews.retry(id);
     }
 
     @Transactional
     public void reorder(long training, long user, List<Long> ids) {
-        trainings.get(training, user);
-        com.aiquestion.repository.RepositoryRows.one(persistence.lockTrainingForReorder(training));
+        trainings.requireEditableMaterials(training, user);
         var existing = persistence.findMaterialIds(training);
         if (ids == null || ids.size() != existing.size() || new HashSet<>(ids).size() != ids.size() || !new HashSet<>(ids).equals(new HashSet<>(existing)))
             throw new BusinessException(ErrorCode.BAD_REQUEST, "材料列表已变更，请刷新后重试");
         for (int i = 0; i < ids.size(); i++) persistence.updateSortOrder(i, com.aiquestion.repository.RepositoryRows.nullableLong(ids.get(i)), training);
     }
 
+    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public void edit(long training, long id, long user, String title, MultipartFile replacement) throws IOException {
+        trainings.requireEditableMaterials(training, user);
+        com.aiquestion.repository.RepositoryRows.one(persistence.lockMaterialForTiming(id, training));
+        material(training, id);
+        if (replacement != null) {
+            var order = new ArrayList<>(persistence.findMaterials(training).stream()
+                .map(row -> ((Number) row.get("id")).longValue()).toList());
+            int index = order.indexOf(id);
+            long newId = upload(training, user, replacement);
+            delete(training, id, user);
+            order.set(index, newId);
+            reorder(training, user, order);
+            id = newId;
+        }
+        persistence.renameMaterial(training, id, title);
+    }
+
     public record PageTime(int pageNumber, int requiredSeconds) {
     }
 
-    // After waiting for readers, count progress committed by those readers instead of an older snapshot.
     @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public void timings(long training, long id, long user, List<PageTime> times) {
-        trainings.get(training, user);
+        trainings.requireEditableMaterials(training, user);
         com.aiquestion.repository.RepositoryRows.one(persistence.lockMaterialForTiming(id, training));
         var row = material(training, id);
         if (times == null || times.size() != ((Number) row.get("page_count")).intValue() || times.stream().map(PageTime::pageNumber).distinct().count() != times.size())
             throw new BusinessException(ErrorCode.BAD_REQUEST, "请设置每一页的时长");
-        if (com.aiquestion.repository.RepositoryRows.one(persistence.countProgressForTiming(id)) > 0)
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "已有学习记录，不能修改阅读时长");
         for (var t : times) {
             if (t.pageNumber() < 1 || t.pageNumber() > times.size() || t.requiredSeconds() < 1 || t.requiredSeconds() > 3600)
                 throw new BusinessException(ErrorCode.BAD_REQUEST, "阅读时长应为1至3600秒");
@@ -264,11 +276,14 @@ public class TrainingMaterialService {
 
     @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public void delete(long training, long id, long user) {
-        trainings.get(training, user);
+        trainings.requireEditableMaterials(training, user);
+        deleteForTrainingRemoval(training, id);
+    }
+
+    // Whole-training deletion validates ownership and eligibility in its enclosing transaction.
+    void deleteForTrainingRemoval(long training, long id) {
         com.aiquestion.repository.RepositoryRows.one(persistence.lockMaterialForDelete(id, training));
         var row = material(training, id);
-        if (com.aiquestion.repository.RepositoryRows.one(persistence.countProgressForDelete(id)) > 0)
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "已有学习记录，不能删除材料");
         if ("PROCESSING".equals(row.get("preview_status")))
             throw new BusinessException(ErrorCode.BAD_REQUEST, "材料预览正在生成，请完成后再删除");
         var keys = new ArrayList<String>();

@@ -10,6 +10,7 @@ import org.apache.ibatis.annotations.Param;
 public interface LearnerIdentityRepository {
   List<Long> findEntryOwner(@Param("entryId") Long entryId, @Param("training") boolean training);
   List<Long> findActiveEmployee(@Param("enterpriseId") Long enterpriseId, @Param("name") String name, @Param("phone") String phone);
+  List<Long> findCenterCandidates(@Param("name") String name, @Param("phone") String phone);
   List<Integer> countOwnedAttempt(@Param("attemptId") Long attemptId, @Param("employeeId") Long employeeId, @Param("enterpriseId") Long enterpriseId);
   List<Long> findSessionEmployee(@Param("token") String token);
   List<Integer> countEmployeeSession(@Param("token") String token, @Param("employeeId") Long employeeId);

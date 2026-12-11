@@ -1,4 +1,5 @@
 "use client";
+import { useLearnerStore } from "@/features/auth/store";
 import { Typography } from "@douyinfe/semi-ui";
 import { Layout } from "@douyinfe/semi-ui";
 
@@ -31,6 +32,11 @@ const withTraining = (path: string) => {
   if (typeof window === "undefined") return path;
   const trainingId = new URLSearchParams(window.location.search).get("trainingId");
   return trainingId && /^\d+$/.test(trainingId) ? `${path}${path.includes("?") ? "&" : "?"}trainingId=${trainingId}` : path;
+};
+
+const learningEntry = (examId: string | number) => {
+  const fromLearner = new URLSearchParams(window.location.search).get("direct") === "1";
+  return withTraining(`/kaoshi/${examId}/learning${fromLearner ? "?fromLearner=1" : ""}`);
 };
 
 const remainingSeconds = (
@@ -195,15 +201,18 @@ export function ExamRunner({
   const [learningError, setLearningError] = useState("");
   useEffect(() => {
     if (!learningPage) return;
-    if (!initialName.trim() || !/^1\d{10}$/.test(initialPhone)) {
+    const { user, accessToken } = useLearnerStore.getState();
+    if (!accessToken || !user?.name || !user.phone) {
       window.location.replace(withTraining(`/kaoshi/${initialPaper.id}`)); return;
     }
     let active = true;
-    loadExamLearning(initialPaper.id, initialName, initialPhone)
+    setName(user.name);
+    setPhone(user.phone);
+    loadExamLearning(initialPaper.id, user.name, user.phone)
       .then(data => { if (active) setLearning(data); })
       .catch(e => { if (active) setLearningError(e.message || "学习进度加载失败"); });
     return () => { active = false; };
-  }, [learningPage, initialPaper.id, initialName, initialPhone]);
+  }, [learningPage, initialPaper.id]);
   const draftKey = `aiquestion:exam-draft:${practice ? "practice" : "official"}:${paper.id}:${initialAttemptId || "entry"}`;
   const q = activeQuestions[index];
   const score = result?.score || 0;
@@ -255,12 +264,9 @@ export function ExamRunner({
           if (!active || entryTouched.current) return;
           if (url) { window.location.replace(url); return; }
         }
-        const progress = await getPublicExamProgress(paper.id, { name: user.name, phone: user.phone });
+        const progress = await getPublicExamProgress(paper.id);
         if (!active || entryTouched.current || !progress.inProgress) return;
-        const query = new URLSearchParams({
-          name: user.name,
-          phone: user.phone,
-        });
+        const query = new URLSearchParams();
         if (progress.attemptId) {
           query.set("attemptId", String(progress.attemptId));
         }
@@ -286,7 +292,7 @@ export function ExamRunner({
     )
       return;
     let active = true;
-    getPublicExamProgress(paper.id, { name, phone })
+    getPublicExamProgress(paper.id)
       .then(async progress => {
         if (!active) return;
         if (!progress.inProgress || progress.attemptId !== initialAttemptId) {
@@ -470,15 +476,15 @@ export function ExamRunner({
           const url = await entryResultUrl(paper.id, direct);
           if (url) { window.location.replace(url); return; }
         }
-        const requiredLearning = await loadExamLearning(paper.id, name, phone);
-        if (requiredLearning.videos.some(video => !video.optional && !video.completed) || requiredLearning.materials?.some(material => !material.completed)) {
-          if (learningPage) setLearning(requiredLearning);
-          else {
-            const query = new URLSearchParams({ name: name.trim(), phone: phone.trim() });
-            if (new URLSearchParams(window.location.search).get("direct") === "1") query.set("fromLearner", "1");
-            window.location.assign(withTraining(`/kaoshi/${paper.id}/learning?${query}`));
+        if (!eligibility.inProgress) {
+          const requiredLearning = await loadExamLearning(paper.id, name, phone);
+          if (requiredLearning.videos.some(video => !video.optional && !video.completed) || requiredLearning.materials?.some(material => !material.completed)) {
+            if (learningPage) setLearning(requiredLearning);
+            else {
+              window.location.assign(learningEntry(paper.id));
+            }
+            return;
           }
-          return;
         }
       }
       const now = Date.now();
@@ -497,9 +503,7 @@ export function ExamRunner({
         if ((requiredLearning.videos.some(video => !video.optional && !video.completed) || requiredLearning.materials?.some(material => !material.completed))) {
           if (learningPage) setLearning(requiredLearning);
           else {
-            const query = new URLSearchParams({ name: name.trim(), phone: phone.trim() });
-            if (new URLSearchParams(window.location.search).get("direct") === "1") query.set("fromLearner", "1");
-            window.location.assign(withTraining(`/kaoshi/${paper.id}/learning?${query}`));
+            window.location.assign(learningEntry(paper.id));
           }
           return;
         }
@@ -547,8 +551,6 @@ export function ExamRunner({
         }),
       );
       const query = new URLSearchParams({
-        name,
-        phone,
         // 将本次随机抽题实例传给答题页，首屏直接加载固定的随机快照。
         attemptId: String(started.attemptId),
       });

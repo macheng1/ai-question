@@ -926,7 +926,7 @@ class MyBatisMigrationIntegrationTest {
 
   @org.junit.jupiter.params.ParameterizedTest
   @org.junit.jupiter.params.provider.ValueSource(strings = {"timing", "delete"})
-  void materialEditsWaitForReadingAndThenRejectNewlyCommittedProgress(String operation) throws Exception {
+  void materialEditsWaitForReadingAndThenApplyToTheCurrentMaterial(String operation) throws Exception {
     long training = createTraining(null, false);
     long material = material(training);
     String token = learning.learning(-training, "测试学员", phone).get("token").toString();
@@ -945,19 +945,18 @@ class MyBatisMigrationIntegrationTest {
       assertTrue(saved.await(5, java.util.concurrent.TimeUnit.SECONDS));
       var edit = pool.submit(() -> {
         editing.countDown();
-        return assertThrows(BusinessException.class, () -> {
-          if ("delete".equals(operation)) trainingMaterials.delete(training, material, owner);
-          else trainingMaterials.timings(training, material, owner, List.of(
-              new TrainingMaterialService.PageTime(1, 30), new TrainingMaterialService.PageTime(2, 30)));
-        });
+        if ("delete".equals(operation)) trainingMaterials.delete(training, material, owner);
+        else trainingMaterials.timings(training, material, owner, List.of(
+            new TrainingMaterialService.PageTime(1, 30), new TrainingMaterialService.PageTime(2, 30)));
+        return true;
       });
       assertTrue(editing.await(5, java.util.concurrent.TimeUnit.SECONDS));
       assertThrows(java.util.concurrent.TimeoutException.class, () -> edit.get(300, java.util.concurrent.TimeUnit.MILLISECONDS));
       release.countDown();
       first.get(5, java.util.concurrent.TimeUnit.SECONDS);
-      assertTrue(edit.get(5, java.util.concurrent.TimeUnit.SECONDS).getMessage().contains("已有学习记录"));
-      assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM candidate_material_progress WHERE material_id=?", Integer.class, material));
-      assertEquals(List.of(5, 5), jdbc.queryForList("SELECT required_seconds FROM training_material_page WHERE material_id=? ORDER BY page_number", Integer.class, material));
+      assertTrue(edit.get(5, java.util.concurrent.TimeUnit.SECONDS));
+      assertEquals("delete".equals(operation) ? 0 : 1, jdbc.queryForObject("SELECT COUNT(*) FROM candidate_material_progress WHERE material_id=?", Integer.class, material));
+      assertEquals("delete".equals(operation) ? List.of() : List.of(30, 30), jdbc.queryForList("SELECT required_seconds FROM training_material_page WHERE material_id=? ORDER BY page_number", Integer.class, material));
     } finally { release.countDown(); pool.shutdownNow(); pool.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS); }
   }
 
@@ -2922,6 +2921,28 @@ class MyBatisMigrationIntegrationTest {
       finally { locks.release(id); }
     }
     assertThrows(BusinessException.class,()->trainingMaterials.delete(training,id,owner));
+  }
+
+  @Test void materialRenameKeepsProgressAndReplacementIsAtomic() throws Exception {
+    long training = createTraining(null, false);
+    long original = material(training);
+    String token = learning.learning(-training, "测试学员", phone).get("token").toString();
+    reading.heartbeat(-training, original, 1, token, null, 0);
+    trainingMaterials.edit(training, original, owner, "新名称", null);
+    assertEquals("新名称", trainingMaterials.material(training, original).get("title"));
+    var invalid = new org.springframework.mock.web.MockMultipartFile("file", "invalid.txt", "text/plain", new byte[]{1});
+    assertThrows(BusinessException.class, () -> trainingMaterials.edit(training, original, owner, "其他名称", invalid));
+    assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM candidate_material_progress WHERE material_id=?", Integer.class, original));
+    var bytes = new java.io.ByteArrayOutputStream();
+    javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(2, 2, java.awt.image.BufferedImage.TYPE_INT_RGB), "png", bytes);
+    var image = new org.springframework.mock.web.MockMultipartFile("file", "updated.png", "image/png", bytes.toByteArray());
+    when(storage.uploadMaterial(any(), anyString(), anyString(), anyString())).thenReturn("eds:training-materials/updated.png");
+    trainingMaterials.edit(training, original, owner, "替换后的材料", image);
+    var items = trainingMaterials.list(training);
+    assertEquals(1, items.size());
+    assertEquals("替换后的材料", items.get(0).get("title"));
+    assertNotEquals(original, ((Number) items.get(0).get("id")).longValue());
+    assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM candidate_material_progress WHERE material_id=?", Integer.class, original));
   }
 
   private long material(long training) {

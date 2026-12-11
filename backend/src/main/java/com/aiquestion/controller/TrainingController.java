@@ -57,6 +57,13 @@ public class TrainingController {
         return service.materialTimings(id, material, times, auth);
     }
 
+    @PostMapping(value = "/management/trainings/{id}/materials/{item}/edit", consumes = "multipart/form-data")
+    public ApiResponse<?> editMaterial(@PathVariable long id, @PathVariable long item, @RequestParam String title,
+        @RequestParam(required = false) org.springframework.web.multipart.MultipartFile file,
+        @RequestHeader(value = "Authorization", required = false) String auth) throws java.io.IOException {
+        return service.editMaterial(id, item, title, file, auth);
+    }
+
     @DeleteMapping("/management/trainings/{id}/materials/{material}")
     public ApiResponse<?> deleteMaterial(@PathVariable long id, @PathVariable long material, @RequestHeader(value = "Authorization", required = false) String auth) {
         return service.deleteMaterial(id, material, auth);
@@ -165,6 +172,13 @@ public class TrainingController {
     @GetMapping("/trainings/{id}/videos/{video}/content")
     public org.springframework.http.ResponseEntity<org.springframework.core.io.Resource> content(@PathVariable long id, @PathVariable long video, @RequestHeader(value = "Authorization", required = false) String auth) {
         return service.content(id, video, auth);
+    }
+
+    @PostMapping(value = "/management/trainings/{id}/videos/{item}/edit", consumes = "multipart/form-data")
+    public ApiResponse<?> editVideo(@PathVariable long id, @PathVariable long item, @RequestParam String title,
+        @RequestParam(required = false) org.springframework.web.multipart.MultipartFile file,
+        @RequestHeader(value = "Authorization", required = false) String auth) throws java.io.IOException {
+        return service.editVideo(id, item, title, file, auth);
     }
 
     @DeleteMapping("/management/trainings/{id}/videos/{video}")

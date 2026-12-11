@@ -16,8 +16,15 @@ export async function confirmLearner(type: "TRAINING" | "EXAM", id: number, name
   return result;
 }
 
+export async function loginLearnerCenter(name: string, phone: string) {
+  const result = await apiClient.post<AuthResult>("/learner/session/center", { name: name.trim(), phone: phone.trim() });
+  useLearnerStore.getState().setSession(result, result.token.accessToken);
+  window.localStorage.setItem("aiquestion-learner-entry", "/learner-login");
+}
+
 export function learnerEntry() {
   if (typeof window === "undefined") return null;
   const entry = window.localStorage.getItem("aiquestion-learner-entry");
+  if (entry === "/learner-login") return entry;
   return entry && /^\/(training|kaoshi)\/\d+$/.test(entry) ? entry : null;
 }
