@@ -7,10 +7,12 @@
     LEFT JOIN pre_onboarding_batch b ON b.id=x.batch_id AND b.enterprise_id=e.created_by
     WHERE e.id=#{employeeId} AND e.data_source='THIRD_PARTY' ORDER BY x.id DESC LIMIT 1
   </select>
+  <!-- Use the assigned audience as the result scope, including elective and ended trainings.
+       Reapplying assignment-time date filters here would drop exams awaiting final settlement. -->
   <sql id="requiredAudience">
     FROM training t JOIN training_audience ta ON ta.training_id=t.id
     JOIN assessment_task exam ON exam.id=t.assessment_id
-    WHERE t.requirement_type='REQUIRED' AND t.category='ONBOARDING'
+    WHERE 1=1
   </sql>
   <select id="findRequiredExams" resultType="java.util.LinkedHashMap">
     SELECT DISTINCT exam.id taskId, exam.allow_retake allowRetake, exam.max_attempts maxAttempts,

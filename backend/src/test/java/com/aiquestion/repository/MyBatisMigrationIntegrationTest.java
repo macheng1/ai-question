@@ -597,6 +597,35 @@ class MyBatisMigrationIntegrationTest {
     assertEquals(List.of("PASS"), hrCallbacks());
   }
 
+  @Test void hrCallbackAggregatesElectiveNonOnboardingTrainingAssignedToEmployee() throws Exception {
+    long requiredExam = createExam();
+    linkHrTraining(requiredExam);
+    long exam = createExam();
+    long training = createTraining(exam, false);
+    jdbc.update("UPDATE training SET category='UNCATEGORIZED',requirement_type='ELECTIVE' WHERE id=?", training);
+    hrAttempt(requiredExam, "SUBMITTED", true);
+    hrResults.onExamSubmitted(employee, requiredExam);
+    assertTrue(hrCallbacks().isEmpty(), "An assigned elective exam must also finish before callback");
+    hrAttempt(exam, "SUBMITTED", true);
+
+    hrResults.onExamSubmitted(employee, exam);
+
+    assertEquals(List.of("PASS"), hrCallbacks());
+  }
+
+  @Test void hrExpiryIncludesEndedElectiveTrainingOutsideOnboardingCategory() throws Exception {
+    long exam = createExam();
+    long training = createTraining(exam, false);
+    jdbc.update("UPDATE training SET category='UNCATEGORIZED',requirement_type='ELECTIVE',end_at=DATE_SUB(CURRENT_TIMESTAMP(3),INTERVAL 1 HOUR) WHERE id=?", training);
+    jdbc.update("UPDATE organization_employee SET data_source='THIRD_PARTY' WHERE id=?", employee);
+    jdbc.update("UPDATE assessment_task SET allow_retake=TRUE,max_attempts=3,end_at=DATE_SUB(CURRENT_TIMESTAMP(3),INTERVAL 1 HOUR) WHERE id=?", exam);
+    hrAttempt(exam, "SUBMITTED", false);
+
+    expiryJob.reconcile();
+
+    assertEquals(List.of("FAIL"), hrCallbacks());
+  }
+
   @Test void hrCatchesUpAfterDeadlineAndWaitsForUnfinishedWork() throws Exception {
     long exam = createExam();
     linkHrTraining(exam);
@@ -1567,7 +1596,7 @@ class MyBatisMigrationIntegrationTest {
     assertEquals(questions, jdbc.queryForList("SELECT question_id FROM assessment_attempt_question WHERE attempt_id=? ORDER BY sort_no", Long.class, attempt));
   }
 
-  @Test void departmentTransferPreservesHistoryAndAssignsOnlyUnexpiredRequiredTrainings() throws Exception {
+  @Test void departmentTransferPreservesHistoryAndAssignsAllPublishedUnexpiredTrainings() throws Exception {
     long oldCourse = createTraining(null, false);
     jdbc.update("UPDATE training SET audience_type='DEPARTMENT' WHERE id=?", oldCourse);
     jdbc.update("INSERT INTO training_scope_target(training_id,target_id) VALUES(?,?)", oldCourse, department);
@@ -1598,7 +1627,7 @@ class MyBatisMigrationIntegrationTest {
     jdbc.update("UPDATE training SET end_at=DATE_SUB(CURRENT_TIMESTAMP(3),INTERVAL 1 DAY) WHERE id=?",ended);
     jdbc.update("UPDATE training SET end_at=CURRENT_TIMESTAMP(3) WHERE id=?",exactBoundary);
     jdbc.update("UPDATE training SET requirement_type='ELECTIVE' WHERE id=?",elective);
-    // An unrelated department's required course must not be allocated either.
+    // An unrelated department's course must not be allocated either.
     long unrelatedDepartment=insert("INSERT INTO organization_department(created_by,name) VALUES(?,'无关部门')",owner);
     insert("INSERT INTO organization_employee(created_by,department_id,name,phone) VALUES(?,?,'无关学员',?)",owner,unrelatedDepartment,"136"+String.format("%08d",SEQUENCE.incrementAndGet()));
     var otherCommand=trainingCommand(null,false);
@@ -1607,9 +1636,9 @@ class MyBatisMigrationIntegrationTest {
     var transfer=Map.of("name","测试学员","phone",phone,"departmentId",nextDepartment,"status","ACTIVE");
     request(put("/management/employees/"+employee).header("Authorization",authorization),transfer);
     assertEquals(nextDepartment,jdbc.queryForObject("SELECT department_id FROM organization_employee WHERE id=?",Long.class,employee));
-    List<Long> expected=new ArrayList<>(List.of(oldCourse,examCourse,current,future,noDeadline)); Collections.sort(expected);
+    List<Long> expected=new ArrayList<>(List.of(oldCourse,examCourse,current,future,noDeadline,elective)); Collections.sort(expected);
     assertEquals(expected,jdbc.queryForList("SELECT training_id FROM training_audience WHERE employee_id=? ORDER BY training_id",Long.class,employee),
-        "Ended, boundary, elective and unrelated courses must not be added");
+        "Ended, boundary and unrelated courses must not be added; elective courses must be added");
     assertEquals(entry.get("token"),learning.learning(-oldCourse,"测试学员",phone).get("token"));
     assertNotNull(learning.learning(-current,"测试学员",phone).get("token"));
     var allAssignments=jdbc.queryForList("SELECT * FROM training_audience WHERE employee_id=? ORDER BY training_id",employee);

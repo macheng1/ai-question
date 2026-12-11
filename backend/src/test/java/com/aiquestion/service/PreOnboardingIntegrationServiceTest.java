@@ -29,7 +29,7 @@ class PreOnboardingIntegrationServiceTest {
   }
 
   @Test
-  void existingPhoneReturnsUnchangedWithoutUpdatingOrAssigning() {
+  void existingPhoneReturnsUnchangedWithoutUpdatingAndRefreshesAssignments() {
     var repository = mock(PreOnboardingIntegrationRepository.class);
     var assignments = mock(RequiredTrainingAssignmentService.class);
     when(repository.findEnterpriseConfig(11L)).thenReturn(List.of(Map.of("id", 21L)));
@@ -53,7 +53,7 @@ class PreOnboardingIntegrationServiceTest {
         .map(Map.class::cast).findFirst().orElseThrow().get("result"));
     verify(repository, never()).insertEmployee(anyLong(), anyLong(), anyString(), anyString(), any(), any(), anyString(), anyString(), any());
     verify(repository, never()).updateEmployee(anyLong(), anyString(), anyString(), any(), anyString(), anyLong());
-    verifyNoInteractions(assignments);
+    verify(assignments).assignEmployee(41L, 11L, "NEW20261220-001");
   }
 
   @Test
