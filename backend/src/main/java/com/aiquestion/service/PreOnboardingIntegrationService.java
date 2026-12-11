@@ -138,7 +138,8 @@ public class PreOnboardingIntegrationService {
         } else {
           unchanged++;
           result = "UNCHANGED";
-          log.info("hr.employee unchanged batch={} row={} employeeId={} reason=already_exists", batchCode, row, employeeId);
+          log.info("hr.employee assigning batch={} row={} employeeId={} action={} reason=already_exists", batchCode, row, employeeId, result);
+          assignments.assignEmployee(employeeId, ownerId, batchCode);
         }
         persistence.insertBatchItem(batch.getId(), employeeId, externalId, name, phone, effectiveDate, result, null, null);
         items.add(item(externalId, name, phone, result, null, null));

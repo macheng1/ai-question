@@ -5,7 +5,7 @@ import com.aiquestion.repository.RepositoryRows;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-/** 按学员分页补查已截止的必修考试，服务重启后仍能处理错过的截止时间。 */
+/** 按学员分页补查已分配培训中已截止的考试，服务重启后仍能处理错过的截止时间。 */
 @Component
 public class PreOnboardingExpiryJob {
   private final PreOnboardingResultRepository persistence;

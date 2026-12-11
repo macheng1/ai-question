@@ -5,7 +5,8 @@ import org.springframework.transaction.annotation.Transactional;
 import com.aiquestion.repository.RequiredTrainingAssignmentRepository;
 
 /**
- * 员工新增、恢复或调岗后，补充符合范围的必修培训；保留已有名单和历史记录。
+ * 员工新增、恢复、调岗或 HR 再次推送后，补充符合范围且尚未结束的已发布培训；
+ * 保留已有名单和历史记录。
  */
 @Service
 public class RequiredTrainingAssignmentService {
