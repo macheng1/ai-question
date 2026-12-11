@@ -1,5 +1,6 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Banner, Button, Spin } from "@douyinfe/semi-ui";
 import { loadExamPaper } from "../load-paper";
@@ -13,9 +14,13 @@ import { useLearnerStore } from "@/features/auth/store";
 export function ExamAttemptPage({ id, attemptId, mode, fromHistory = false }: { id: string; attemptId?: string; fromHistory?: boolean; mode: "answer" | "result" | "details" }) {
   const [paper, setPaper] = useState<ExamPaper>();
   const [error, setError] = useState("");
-  const [trainingId, setTrainingId] = useState<string | null>(null);
-  useEffect(() => { setTrainingId(new URLSearchParams(window.location.search).get("trainingId")); }, []);
-  const entry = `/kaoshi/${id}${trainingId ? `?trainingId=${encodeURIComponent(trainingId)}` : ""}`;
+  const search = useSearchParams();
+  const rawId = search.get("trainingId");
+  const trainingId = rawId && /^\d+$/.test(rawId) ? rawId : null;
+  const params = new URLSearchParams();
+  if (trainingId) params.set("trainingId", trainingId);
+  if (search.get("fromLearner") === "1" || fromHistory) params.set("fromLearner", "1");
+  const entry = `/kaoshi/${id}${params.size ? `?${params}` : ""}`;
   useEffect(() => {
     let active = true;
     if (!attemptId || !/^\d+$/.test(attemptId)) { setError(fromHistory ? "缺少有效的答题记录，请从答题历史重新选择。" : "缺少有效的答题记录，请从考试入口进入。"); return; }

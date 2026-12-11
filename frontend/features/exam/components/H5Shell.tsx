@@ -1,5 +1,5 @@
 "use client";
-import { flushActiveProgress } from "@/features/trainings/progress-navigation";
+import { mayLeaveLearning } from "@/features/trainings/progress-navigation";
 import { useRouter } from "next/navigation";
 import { Layout, Toast } from "@douyinfe/semi-ui";
 import type { ReactNode } from "react";
@@ -8,7 +8,7 @@ import { IconChevronLeft } from "@douyinfe/semi-icons";
 
 export function H5Shell({ title, backHref = "/learner", showBack = true, children }: { title: string; backHref?: string; showBack?: boolean; children: ReactNode }) {
   const router=useRouter();
-  const leave=async(action:()=>void)=>{try{await flushActiveProgress();action();}catch(e){Toast.error(e instanceof Error?e.message:"进度保存失败，请重试");}};
+  const leave=async(action:()=>void)=>{try{if(await mayLeaveLearning(undefined,undefined,m=>Toast.warning(m)))action();}catch(e){Toast.error(e instanceof Error?e.message:"进度保存失败，请重试");}};
   return <Layout.Content className="exam-h5">
     <Layout.Header className="exam-desktop-header print-hidden">
       <div className="exam-desktop-header-inner">

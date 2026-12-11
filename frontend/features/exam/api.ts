@@ -24,8 +24,9 @@ export function startPublicExam(
 export async function checkPublicExamEligibility(
   id: string,
   data: { name: string; phone: string },
+  loginEntry?: string,
 ) {
-  await confirmLearner("EXAM", Number(id), data.name, data.phone);
+  await confirmLearner("EXAM", Number(id), data.name, data.phone, loginEntry);
   return apiClient.get<{
     allowRetake: boolean;
     maxAttempts: number;

@@ -1,6 +1,7 @@
 "use client";
 
 import axios, { type AxiosInstance, type AxiosRequestConfig, type AxiosResponse } from "axios";
+import { handleLearningUnauthorized } from "./learning-authorization";
 import { ensureRequestTrace } from "./trace";
 import { ApiError, normalizeApiError } from "./error";
 import type { ApiResponse, DownloadOptions, UploadOptions } from "./types";
@@ -58,7 +59,10 @@ class HttpClient {
           // 无法解析时继续使用统一错误处理。
         }
       }
-      if (error.response?.status === 401 && typeof window !== "undefined") window.dispatchEvent(new CustomEvent("aiquestion:unauthorized"));
+      if (error.response?.status === 401 && typeof window !== "undefined") {
+        handleLearningUnauthorized(error.config?.url ?? "", String(error.config?.headers?.Authorization ?? ""));
+        window.dispatchEvent(new CustomEvent("aiquestion:unauthorized"));
+      }
       return Promise.reject(normalizeApiError(error));
     });
   }

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {createRequire} from 'node:module';
 import {createProgressQueue} from '../features/trainings/progress-queue.ts';
+import { mayLeaveLearning } from '../features/trainings/progress-navigation.ts';
+import * as interruption from '../features/trainings/progress-interruption.ts';
 import * as progress from '../features/trainings/video-progress.ts';
 const require=createRequire(import.meta.url);
 const ts=require('typescript');
@@ -14,6 +16,7 @@ async function harness(options={}) {
  const entryId=Number(options.examId??6);
  const expectedPath=entryId<0?`/public/courses/${-entryId}/learning`:`/public/exams/${entryId}/learning`;
  const identity={name:"测试学员",phone:"13000000000"};
+ let saver;
  let now=0,cursor=0,tree,request=0;const slots=[],effects=[],writes=[],updates=[],toasts=[];
  class Media extends EventTarget {
   currentTime=0;duration=100;readyState=1;paused=true;ended=false;seeking=false;playbackRate=1;
@@ -27,18 +30,18 @@ async function harness(options={}) {
    renderedSrc=props.src;props.ref.current=media;
  }return {type,props};};
  const react={useState(value){const i=cursor++;slots[i]??={value};return [slots[i].value,v=>{slots[i].value=typeof v==='function'?v(slots[i].value):v;}];},useRef(value){const i=cursor++;slots[i]??={current:value};return slots[i];},useEffect(fn,deps){const i=cursor++;const prev=slots[i];if(!prev||deps.some((d,j)=>d!==prev.deps[j])){effects.push(()=>{prev?.cleanup?.();slots[i]={deps,cleanup:fn()};});}}};
- const mocks={react,'../player-error':{createPlaybackReporter:()=>options.onDiagnostic??(()=>{}),reportPlayerError:options.report??(async()=>{}),reportPlayerStall:options.reportStall??(async()=>{})},'react/jsx-runtime':{jsx,jsxs:jsx},'next/navigation':{useRouter:()=>({push(){}})},'@/lib/duration':{formatDuration:String},'@/features/auth/learner-session':{confirmLearner:async()=>{}},'../progress-navigation':{registerProgressSaver:()=>()=>{},flushActiveProgress:async()=>{}},'../progress-queue':{createProgressQueue},'../video-progress':{...progress,retryVideoSave:(send,o)=>progress.retryVideoSave(send,{...o,wait:async()=>{}})},'../progress-transport':{nextProgressRequestId:()=>String(++request),saveLearningProgress:async(path,p)=>{writes.push(p);return options.send?options.send(p):{positionSeconds:p.position,completed:p.completed};}},'../video-playback':{videoPlaybackUrl:options.playbackUrl??(async()=>`video-${++ticket}`)},'@/lib/api/client':{apiClient:{post:async(path,body)=>{assert.deepEqual(body,identity);assert.equal(path,expectedPath);return {token:'token',videos:[{id:1,title:'one',positionSeconds:20,completed:false}],trainings:[]};}}}};
+ const mocks={react,'../progress-interruption':interruption,'../player-error':{createPlaybackReporter:()=>options.onDiagnostic??(()=>{}),reportPlayerError:options.report??(async()=>{}),reportPlayerStall:options.reportStall??(async()=>{})},'react/jsx-runtime':{jsx,jsxs:jsx},'next/navigation':{useRouter:()=>({push(path){options.onNavigate?.(path);}})},'@/lib/duration':{formatDuration:String},'@/features/auth/learner-session':{confirmLearner:async()=>{}},'../progress-navigation':{mayLeaveLearning:(_save,confirm,notify)=>mayLeaveLearning(()=>saver?.(),confirm,notify),registerProgressSaver:fn=>{saver=fn;return ()=>{saver=undefined;};},flushActiveProgress:async()=>{await saver?.();}},'../progress-queue':{createProgressQueue},'../video-progress':{...progress,retryVideoSave:(send,o)=>progress.retryVideoSave(send,{...o,wait:async()=>{}})},'../progress-transport':{nextProgressRequestId:()=>String(++request),saveLearningProgress:async(path,p)=>{writes.push(p);return options.send?options.send(p):{positionSeconds:p.position,completed:p.completed};}},'../video-playback':{videoPlaybackUrl:options.playbackUrl??(async()=>`video-${++ticket}`)},'@/lib/api/client':{apiClient:{post:async(path,body)=>{assert.deepEqual(body,identity);assert.equal(path,expectedPath);return {token:'token',videos:(await options.directory?.())??[{id:1,title:'one',positionSeconds:20,completed:false}],trainings:[]};}}}};
  const semi=new Proxy({Layout:{Content:'Content'},Typography:{Title:'Title'},Toast:{error:m=>toasts.push(m),warning:m=>toasts.push(m),info:m=>toasts.push(m)}},{get:(o,k)=>o[k]??k});
  const componentModule={exports:{}};
  new Function('require','module','exports','performance','document','window',code)(id=>id==='@douyinfe/semi-ui'?semi:id==='@douyinfe/semi-icons'?new Proxy({},{get:(_,k)=>k}):mocks[id]??(()=>{throw Error(id);})(),componentModule,componentModule.exports,{now:()=>now},doc,win);
  const session=options.reviewTrainingId?{}:await componentModule.exports.loadExamLearning(options.examId??'6',' '+identity.name,identity.phone+' ');
- const props={reviewTrainingId:options.reviewTrainingId,examId:options.examId??'6',data:{...session,token:'token',videos:[{id:1,title:'one',positionSeconds:10,completed:false},{id:2,title:'two',positionSeconds:0,completed:false}],trainings:[]},onProgress:v=>updates.push(v),onBack(){},onContinue(){},starting:false};
+ const props={onDirectoryChange:options.onDirectoryChange,reviewTrainingId:options.reviewTrainingId,examId:options.examId??'6',data:{...session,token:'token',videos:[{id:1,title:'one',positionSeconds:10,completed:false},{id:2,title:'two',positionSeconds:0,completed:false}],trainings:[]},onProgress:v=>updates.push(v),onBack(){},onContinue(){},starting:false};
  const settle=async()=>{for(let i=0;i<30;i++)await Promise.resolve();};
  const render=async()=>{cursor=0;tree=componentModule.exports.ExamTrainingVideos(props);while(effects.length)effects.shift()();await settle();};
  const text=n=>n==null||typeof n==='boolean'?'':Array.isArray(n)?n.map(text).join(''):typeof n==='object'?(text(n.props?.description)+text(n.props?.children)):String(n);
  const find=(n,label)=>{if(!n||typeof n!=='object')return; if(Array.isArray(n)){for(const x of n){const r=find(x,label);if(r)return r;}}else{if(n.type==='Button'&&text(n)===label)return n;return find(n.props?.children,label);}};
  await render();await render();await render();
- return {media,writes,updates,toasts,doc,settle,render,time(t){now=t;},async click(label){await render();const b=find(tree,label);assert.ok(b,`button ${label}`);assert.ok(!b.props.disabled);await b.props.onClick();await settle();await render();await render();},dispose(){for(const slot of slots)slot?.cleanup?.();},text:()=>text(tree)};
+ return {media,writes,updates,toasts,doc,settle,render,flush:()=>saver(),time(t){now=t;},async click(label){await render();const b=find(tree,label);assert.ok(b,`button ${label}`);assert.ok(!b.props.disabled);await b.props.onClick();await settle();await render();await render();},dispose(){for(const slot of slots)slot?.cleanup?.();},text:()=>text(tree)};
 }
 
 test('actual player credits a delayed event and only completes after acknowledgement',async()=>{
@@ -271,4 +274,68 @@ test('missing playback URL leaves a reload button until the video loads', async 
     assert.doesNotMatch(h.text(), /重新加载视频/);
     assert.equal(h.media.currentTime, 10);
   } finally { h.dispose(); }
+});
+
+test('return controls allow leaving only after the directory confirms the video was removed',async()=>{
+ let missing=false, reject=false, destination, directory;
+ const h=await harness({
+   directory:()=>missing?[]:[{id:1,positionSeconds:10,completed:false}],
+   onDirectoryChange:fresh=>{directory=fresh;},
+   send:async p=>{if(reject)throw Object.assign(Error('video or token invalid'),{status:404});return {positionSeconds:p.position,completed:false};},
+   onNavigate:path=>{destination=path;},
+ });
+ await h.media.play();await h.settle();reject=true;
+ h.time(4000);h.media.currentTime=14;h.media.dispatchEvent(new Event('timeupdate'));await h.settle();
+ await assert.rejects(h.flush(),/video or token invalid/);
+ assert.equal(directory,undefined);
+ missing=true;
+ await h.flush();
+ assert.deepEqual(directory.videos,[]);
+ assert.equal(directory.token,'token');
+ await h.click('返回个人中心');
+ assert.equal(destination,'/learner');
+ assert.ok(h.updates.every(v=>!v.completed));
+ h.dispose();
+});
+
+test('training ending mid-video allows return without confirming the unsaved interval', async () => {
+  let destination;
+  const h = await harness({
+    send: async p => {
+      if (p.position > 10) throw Object.assign(Error('培训已结束，不能继续学习或考试'), {status: 400});
+      return {positionSeconds: p.position, completed: false};
+    },
+    onNavigate: path => { destination = path; },
+  });
+  try {
+    await h.media.play(); await h.settle();
+    h.time(4000); h.media.currentTime = 14; h.media.dispatchEvent(new Event('timeupdate')); await h.settle();
+    await h.click('返回个人中心');
+    assert.equal(destination, '/learner');
+    assert.ok(h.toasts.some(message => message.includes('最后一次保存')));
+    assert.ok(h.updates.every(v => v.positionSeconds <= 10 && !v.completed));
+  } finally { h.dispose(); }
+});
+
+test('leaving during player synchronization waits for the directory result', async () => {
+  let resolveDirectory;
+  let syncing = false;
+  const h = await harness({
+    directory: () => syncing ? new Promise(resolve => {resolveDirectory=resolve;}) : undefined,
+    send: async p => {
+      if(p.position>10) throw Object.assign(Error('需同步'),{status:400});
+      return {positionSeconds:p.position,completed:false};
+    },
+  });
+  try {
+    await h.media.play(); await h.settle();
+    h.time(4000); h.media.currentTime=14; h.media.dispatchEvent(new Event('timeupdate')); await h.settle();
+    syncing=true;
+    await h.click('重新同步进度');
+    let left=false;
+    const leaving=h.flush().then(()=>{left=true;});
+    await h.settle(); assert.equal(left,false);
+    resolveDirectory([{id:1,title:'one',positionSeconds:10,completed:false}]);
+    await leaving; assert.equal(left,true);
+  } finally {h.dispose();}
 });
