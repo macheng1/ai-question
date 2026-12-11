@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class PreOnboardingResultService {
+  private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(PreOnboardingResultService.class);
   private final PreOnboardingResultRepository persistence;
   private final ObjectMapper mapper;
 
@@ -26,16 +27,27 @@ public class PreOnboardingResultService {
   @Transactional
   public void evaluate(long employeeId, long taskId, String trigger) {
     var employeeRows = persistence.findEmployee(employeeId);
-    if (employeeRows.isEmpty()) return;
+    if (employeeRows.isEmpty()) {
+      var owners = persistence.findEmployeeOwner(employeeId);
+      if (owners.isEmpty())
+        log.warn("hr.result skipped employeeId={} taskId={} trigger={} reason=employee_not_found", employeeId, taskId, trigger);
+      else
+        HrLog.warn(owners.get(0), "hr.result skipped employeeId={} taskId={} trigger={} reason=employee_not_hr", employeeId, taskId, trigger);
+      return;
+    }
     var employee = employeeRows.get(0);
     long owner = RepositoryRows.longValue(employee, "enterpriseId");
     var required = persistence.findRequiredExams(employeeId);
-    if (required.stream().noneMatch(exam -> RepositoryRows.longValue(exam, "taskId") == taskId)) return;
+    if (required.stream().noneMatch(exam -> RepositoryRows.longValue(exam, "taskId") == taskId)) {
+      HrLog.warn(owner, "hr.result skipped employeeId={} taskId={} trigger={} reason=exam_not_in_assigned_scope", employeeId, taskId, trigger);
+      return;
+    }
     HrLog.info(owner, "hr.result scope batch={} employeeId={} trigger={} exams={}",
         employee.get("batchCode"), employeeId, trigger, describeExams(required));
     HrLog.info(owner, "hr.result evaluating batch={} employeeId={} examId={} trigger={} requiredExams={}",
         employee.get("batchCode"), employeeId, taskId, trigger, required.size());
     boolean allPassed = true;
+    boolean blocked = false;
     for (var exam : required) {
       var attempts = persistence.findLatestAttempt(employeeId, RepositoryRows.longValue(exam, "taskId"));
       // 新一轮正在作答或待阅时，不能用上一轮成绩提前结算。
@@ -43,7 +55,8 @@ public class PreOnboardingResultService {
         HrLog.info(owner, "hr.result blocked employeeId={} trainingId={} examId={} reason={} attemptStatus={}", employeeId,
             exam.get("trainingId"), exam.get("taskId"), attempts.isEmpty() ? "not_started" : "attempt_not_submitted",
             attempts.isEmpty() ? "NONE" : attempts.get(0).get("status"));
-        return;
+        blocked = true;
+        continue;
       }
       var latest = attempts.get(0);
       if (RepositoryRows.booleanValue(latest, "passed")) {
@@ -57,12 +70,17 @@ public class PreOnboardingResultService {
         HrLog.info(owner, "hr.result blocked employeeId={} trainingId={} examId={} reason=retake_available attemptStatus={} passed={} used={} limit={}",
             employeeId, exam.get("trainingId"), exam.get("taskId"), latest.get("status"), latest.get("passed"),
             latest.get("attemptCount"), exam.get("maxAttempts"));
-        return;
+        blocked = true;
+        continue;
       }
       HrLog.info(owner, "hr.result exam_final employeeId={} trainingId={} examId={} status={} passed={} used={} limit={} expired={}",
           employeeId, exam.get("trainingId"), exam.get("taskId"), latest.get("status"), latest.get("passed"),
           latest.get("attemptCount"), exam.get("maxAttempts"), exam.get("expired"));
       allPassed = false;
+    }
+    if (blocked) {
+      HrLog.info(owner, "hr.result waiting employeeId={} taskId={} reason=exam_scope_blocked", employeeId, taskId);
+      return;
     }
     String result = allPassed ? "PASS" : "FAIL";
     var existingTasks = persistence.findCallbackTask(employeeId);

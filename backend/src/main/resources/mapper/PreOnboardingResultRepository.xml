@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.aiquestion.repository.PreOnboardingResultRepository">
+  <select id="findEmployeeOwner" resultType="java.lang.Long">
+    SELECT created_by FROM organization_employee WHERE id=#{employeeId}
+  </select>
   <select id="findEmployee" resultType="java.util.LinkedHashMap">
     SELECT e.id,e.created_by enterpriseId,e.name,e.phone,e.status,COALESCE(b.batch_code,'') batchCode,COALESCE(x.external_user_id,'') externalUserId
     FROM organization_employee e LEFT JOIN pre_onboarding_batch_item x ON x.employee_id=e.id

@@ -7,6 +7,7 @@ import org.apache.ibatis.annotations.Param;
 
 @Mapper
 public interface PreOnboardingResultRepository {
+  List<Long> findEmployeeOwner(@Param("employeeId") long employeeId);
   List<Map<String, Object>> findEmployee(@Param("employeeId") long employeeId);
   List<Map<String, Object>> findRequiredExams(@Param("employeeId") long employeeId);
   List<Map<String, Object>> findLatestAttempt(@Param("employeeId") long employeeId, @Param("taskId") long taskId);
