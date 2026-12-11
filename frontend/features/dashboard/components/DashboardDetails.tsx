@@ -144,7 +144,7 @@ export function DashboardDetails({
             ),
           },
           { title: summaryHeader("应完成人次", "本场培训名单中的学员，每人计一次。"), dataIndex: "assigned", width: 130 },
-          { title: summaryHeader("已完成人次", "统计已完成学习的学员。有关联考试时，最近一次考试还须通过。"), dataIndex: "completed", width: 130 },
+          { title: summaryHeader("已完成人次", "统计已完成学习的学员。有关联考试时，还须交过一次答卷。"), dataIndex: "completed", width: 130 },
           {
             title: summaryHeader("完成率", "本场已完成人次 ÷ 应完成人次。名单为空时显示“—”。"),
             width: 100,
@@ -157,7 +157,7 @@ export function DashboardDetails({
             render: (_, row) => formatStudyDuration(row.studiedHours),
           },
           {
-            title: summaryHeader("逾期未完成", "超过培训截止时间仍未学完（含未开始），或超过考试截止时间仍未通过，每人只计一次。待批阅不算考试逾期。"),
+            title: summaryHeader("逾期需跟进", "超过培训截止时间仍未学完（含未开始），或超过考试截止时间仍未通过，每人只计一次。待批阅不算考试逾期。"),
             width: 120,
             render: (_, row) => (
               <Tag color={row.overdue ? "orange" : "grey"}>
@@ -330,7 +330,7 @@ export function DashboardDetails({
             {query.tab === "incomplete" && (
               <StatHint
                 label="未完成人员清单"
-                text="列出已分配培训且尚未完成的学员，包括未开始和进行中两种状态。学完全部材料（无材料时确认完成）即完成学习。有关联考试时，最近一次考试还须及格。满意度评估单独统计。"
+                text="列出已分配培训且尚未完成的学员，包括未开始和进行中两种状态。学完全部材料（无材料时确认完成）即完成学习。有关联考试时，还须交过一次答卷。满意度评估单独统计。"
               />
             )}
           </span>
@@ -368,7 +368,7 @@ export function DashboardDetails({
               { value: "NOT_STARTED", label: "未开始" },
               { value: "IN_PROGRESS", label: "进行中" },
               { value: "COMPLETED", label: "已完成" },
-              { value: "OVERDUE", label: "逾期未完成" },
+              { value: "OVERDUE", label: "逾期需跟进" },
             ]}
           />
         )}
@@ -410,7 +410,7 @@ export function DashboardDetails({
         <div className="border-t border-solid border-slate-100 px-4 py-3 text-xs leading-6 text-slate-500">
           <p className="m-0">
             <span className="font-medium text-slate-600">完成口径：</span>
-            独立培训完成全部材料；关联考试的培训需同时通过考试（按最后一次答卷）。满意度评估单独统计。
+            独立培训完成全部材料；有关联考试时还须交过一次答卷。满意度评估单独统计。
           </p>
           <p className="m-0">未完成人员清单包含已分配培训的未开始和进行中学员。</p>
         </div>

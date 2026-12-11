@@ -180,7 +180,7 @@ export function Dashboard() {
         },
         {
           label: "培训完成率",
-          tip: "已完成人次 ÷ 应完成人次。完成学习且通过关联考试，才算完成。无考试时只看学习。",
+          tip: "已完成人次 ÷ 应完成人次。学完材料且已提交关联考试答卷，才算完成。无考试时只看学习。",
           value:
             overview.completionRate == null
               ? "—"
@@ -208,11 +208,11 @@ export function Dashboard() {
           icon: <IconCheckList />,
         },
         {
-          label: personal ? "逾期未完成率" : "逾期未完成",
-          tip: "超过培训截止时间仍未学完（含未开始），或超过考试截止时间仍未通过，每人每场只计一次。待批阅不算考试逾期。逾期未完成率 = 逾期未完成课程数 ÷ 应完成课程数。",
+          label: personal ? "逾期需跟进率" : "逾期需跟进",
+          tip: "超过培训截止时间仍未学完（含未开始），或超过考试截止时间仍未通过，每人每场只计一次。待批阅不算考试逾期。逾期需跟进率 = 逾期需跟进课程数 ÷ 应完成课程数。",
           value: personal ? (overview.assigned ? `${Math.round(overview.overdue / overview.assigned * 1000) / 10}%` : "—") : String(overview.overdue),
           unit: personal ? "" : "人次",
-          detail: personal ? `逾期未完成 ${overview.overdue} / 应完成 ${overview.assigned}` : "培训 / 考试逾期去重",
+          detail: personal ? `逾期需跟进 ${overview.overdue} / 应完成 ${overview.assigned}` : "培训 / 考试逾期去重",
           icon: <IconAlertTriangle />,
           action: () => status("OVERDUE"),
           warning: true,

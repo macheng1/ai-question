@@ -60,6 +60,8 @@ SELECT t.id trainingId,t.name trainingName,t.assessment_id assessmentId,t.end_at
  a.end_at examEnd,a.name examName,
  aa.id attemptId,aa.status attemptStatus,aa.score,aa.total_score totalScore,aa.passed,aa.submitted_at submittedAt,aa.reviewed_at reviewedAt,
  CASE WHEN aa.submitted_at IS NOT NULL THEN GREATEST(0,TIMESTAMPDIFF(SECOND,aa.started_at,aa.submitted_at)) END durationSeconds,
+ (SELECT MIN(x.submitted_at) FROM assessment_attempt x JOIN assessment_participant p ON p.id=x.participant_id
+   WHERE p.task_id=a.id AND p.employee_id=ta.employee_id AND x.status IN ('SUBMITTED','PENDING_REVIEW')) firstSubmittedAt,
  (SELECT COUNT(*) FROM assessment_attempt x JOIN assessment_participant p ON p.id=x.participant_id WHERE p.task_id=a.id AND p.employee_id=ta.employee_id) attemptCount
 FROM training t JOIN training_audience ta ON ta.training_id=t.id
 LEFT JOIN assessment_task a ON a.id=t.assessment_id AND a.created_by=t.created_by
