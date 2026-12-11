@@ -56,6 +56,21 @@ class MapperContractTest {
   }
 
   @Test
+  void callbackRetriesUseFixedFiveMinuteDelayAndStopAfterFiveAttempts() throws Exception {
+    var configuration = new Configuration();
+    try (var stream = Files.newInputStream(Path.of("src/main/resources/mapper/PreOnboardingIntegrationRepository.xml"))) {
+      new XMLMapperBuilder(stream, configuration, "PreOnboardingIntegrationRepository.xml", configuration.getSqlFragments()).parse();
+    }
+    var statement = configuration.getMappedStatement("com.aiquestion.repository.PreOnboardingIntegrationRepository.markCallbackRetry");
+    String sql = statement.getBoundSql(java.util.Map.of(
+        "retryCount", 2, "httpStatus", 500, "error", "failed", "id", 1L,
+        "requestId", "request", "claimToken", "claim")).getSql();
+    assertTrue(sql.contains("DATE_ADD(CURRENT_TIMESTAMP(3), INTERVAL 5 MINUTE)"));
+    assertTrue(sql.contains("WHEN ?&gt;=5" ) || sql.contains("WHEN ?>=5" ) || sql.contains("WHEN ? >= 5"));
+    assertFalse(sql.contains("INTERVAL CASE"));
+  }
+
+  @Test
   void runtimeDoesNotExecuteSqlOutsideMapperXml() throws Exception {
     var violations = new ArrayList<String>();
     try (var paths = Files.walk(Path.of("src/main/java/com/aiquestion"))) {
