@@ -52,6 +52,29 @@ class DashboardServiceTest {
   }
 
   @Test
+  void neverStartedAssignmentsAppearInOverdueListOnlyAfterDeadline() {
+    var repo = mock(DashboardRepository.class);
+    var expired = row();
+    expired.remove("sessionId");
+    expired.put("completedUnits", 0L);
+    expired.put("studiedSeconds", 0);
+    var now = LocalDateTime.now(ZoneId.of("Asia/Shanghai"));
+    expired.put("trainingEnd", now.minusDays(1));
+    var upcoming = new HashMap<>(expired);
+    upcoming.put("trainingId", 9L);
+    upcoming.put("trainingEnd", now.plusDays(1));
+    when(repo.rows(eq(1L), any())).thenReturn(List.of(expired, upcoming));
+    var service = new DashboardService(repo);
+    var incomplete = service.load(1, null, null, null, null, null, "incomplete", "ALL", 1, 10);
+    var overdue = service.load(1, null, null, null, null, null, "learners", "OVERDUE", 1, 10);
+    assertEquals(2, incomplete.total());
+    assertEquals(1, incomplete.overview().overdue());
+    assertEquals(1, overdue.total());
+    assertEquals(2L, overdue.rows().get(0).get("trainingId"));
+    assertEquals("NOT_STARTED", overdue.rows().get(0).get("status"));
+  }
+
+  @Test
   void emptyDataHasNoInventedRates() {
     var repo = mock(DashboardRepository.class);
     when(repo.rows(eq(1L), any())).thenReturn(List.of());
