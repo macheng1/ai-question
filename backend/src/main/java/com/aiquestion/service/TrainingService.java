@@ -498,6 +498,14 @@ public class TrainingService {
         persistence.saveAdministratorVideoProgress(video, user, position, completed);
     }
 
+    public void requireEditableMaterials(long id, long user) {
+        var training = row(id, true);
+        owner(training, user);
+        var end = com.aiquestion.repository.RepositoryRows.localDateTime(training.get("end_at"));
+        if (!draft(training) && end != null && !end.isAfter(BusinessTime.now()))
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "培训已结束，材料仅可预览");
+    }
+
     public Map<String, Object> video(long id, long video) {
         var rows = persistence.findVideo(id, video);
         if (rows.isEmpty())
@@ -506,31 +514,41 @@ public class TrainingService {
     }
 
     @Transactional
-    public void addVideo(long id, long user, String title, String path, String type) {
-        owner(row(id, true), user);
-        if (com.aiquestion.repository.RepositoryRows.one(persistence.countSessionsBeforeAddingVideo(id)) > 0)
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "已有学习记录，不能新增视频，请新建培训");
-        persistence.insertVideo(id, title, path, type);
+    public long addVideo(long id, long user, String title, String path, String type) {
+        requireEditableMaterials(id, user);
+        var generated = new com.aiquestion.repository.GeneratedId();
+        persistence.insertVideo(id, title, path, type, generated);
+        return generated.getId();
     }
 
     @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public void removeVideo(long id, long video, long user) {
         trainingAudienceService.lockAllocationOwner(user);
-        owner(row(id, true), user);
+        requireEditableMaterials(id, user);
         var data = video(id, video);
-        if (com.aiquestion.repository.RepositoryRows.one(persistence.countCandidateVideoProgress(video)) > 0 || com.aiquestion.repository.RepositoryRows.one(persistence.countAdministratorVideoProgress(video)) > 0)
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "已有学习记录，不能删除视频");
         persistence.deleteVideo(video, id);
         cleanupUnreferencedVideo(data.get("storage_path").toString(), "video_removed");
     }
 
     @Transactional
     public void reorderVideos(long id, long user, List<Long> ids) {
-        owner(row(id, true), user);
+        requireEditableMaterials(id, user);
         var current = persistence.findVideoIds(id);
         if (ids == null || ids.stream().anyMatch(Objects::isNull) || ids.size() != current.size() || new HashSet<>(ids).size() != ids.size() || !new HashSet<>(ids).equals(new HashSet<>(current)))
             throw new BusinessException(ErrorCode.BAD_REQUEST, "视频列表已变更，请刷新后重新排序");
         for (int i = 0; i < ids.size(); i++) persistence.updateVideoOrder(i, id, ids.get(i));
+    }
+
+    public List<Long> lockVideoOrderForEdit(long training, long videoId, long user) {
+        trainingAudienceService.lockAllocationOwner(user);
+        requireEditableMaterials(training, user);
+        video(training, videoId);
+        return new ArrayList<>(persistence.findVideoIds(training));
+    }
+
+    public void renameVideo(long training, long videoId, long user, String title) {
+        requireEditableMaterials(training, user);
+        persistence.renameVideo(training, videoId, title);
     }
 
     private void cleanupUnreferencedVideo(String path, String reason) {

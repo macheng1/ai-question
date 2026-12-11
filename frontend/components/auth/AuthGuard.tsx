@@ -29,9 +29,7 @@ export function AuthGuard({
     const auth = (accountType === "EMPLOYEE" ? useLearnerStore : useAuthStore).getState();
     const login = () => {
       if (accountType === "EMPLOYEE") {
-        const entry = learnerEntry();
-        if (entry) router.replace(entry);
-        else setError("请使用企业提供的培训或考试二维码、链接确认学员身份后进入个人中心。");
+        router.replace(learnerEntry() || "/learner-login");
       } else router.replace(`/login?redirect=${encodeURIComponent(pathname)}`);
     };
     if (!auth.accessToken) {

@@ -120,18 +120,9 @@
   <select id="findVideo" resultType="java.util.LinkedHashMap">
     SELECT v.*, t.created_by AS log_owner_id FROM training_video v JOIN training t ON t.id=v.training_id WHERE v.training_id=#{trainingId} AND v.id=#{videoId}
   </select>
-  <select id="countSessionsBeforeAddingVideo" resultType="java.lang.Integer">
-    SELECT COUNT(*) FROM candidate_learning_session s JOIN training t ON (t.assessment_id=s.task_id OR t.id=s.training_id) WHERE t.id=#{trainingId} AND (s.training_id=t.id OR EXISTS (SELECT 1 FROM training_audience r WHERE r.training_id=t.id AND r.employee_id=s.employee_id))
-  </select>
-  <insert id="insertVideo">
+  <insert id="insertVideo" useGeneratedKeys="true" keyProperty="generated.id" keyColumn="id">
     INSERT INTO training_video(training_id,title,storage_path,content_type) VALUES(#{trainingId},#{title},#{storagePath},#{contentType})
   </insert>
-  <select id="countCandidateVideoProgress" resultType="java.lang.Integer">
-    SELECT COUNT(*) FROM candidate_video_progress WHERE video_id=#{videoId}
-  </select>
-  <select id="countAdministratorVideoProgress" resultType="java.lang.Integer">
-    SELECT COUNT(*) FROM training_video_progress WHERE video_id=#{videoId}
-  </select>
   <delete id="deleteVideo">
     DELETE FROM training_video WHERE id=#{videoId} AND training_id=#{trainingId}
   </delete>
@@ -139,7 +130,7 @@
     SELECT v.id,v.title,EXISTS (SELECT 1 FROM training_video_exemption ex WHERE ex.video_id=v.id AND ex.employee_id=#{employeeId}) optional FROM training_video v WHERE v.training_id=#{trainingId} ORDER BY v.sort_order,v.id
   </select>
   <select id="findVideoIds" resultType="java.lang.Long">
-    SELECT id FROM training_video WHERE training_id=#{trainingId}
+    SELECT id FROM training_video WHERE training_id=#{trainingId} ORDER BY sort_order,id
   </select>
   <update id="updateVideoOrder">
     UPDATE training_video SET sort_order=#{sortOrder} WHERE training_id=#{trainingId} AND id=#{videoId}
@@ -158,4 +149,5 @@
       AND t.end_at &lt;= CURRENT_TIMESTAMP(3) AND a.end_at &gt; t.end_at
       AND NOT EXISTS (SELECT 1 FROM training other WHERE other.assessment_id=a.id AND other.id!=t.id)
   </update>
+  <update id="renameVideo">UPDATE training_video SET title=#{title} WHERE id=#{item} AND training_id=#{training}</update>
 </mapper>

@@ -60,6 +60,7 @@ export function TrainingEditor({ id, copyFrom, initialPaperId }: { id?: string; 
   }, []);
   const ended = !!id && !!savedEndAt && Date.parse(savedEndAt) <= clock;
   const started = !!id && !!savedStartAt && Date.parse(savedStartAt) <= clock;
+  const inProgress = !ended && (started || (!savedStartAt && !!savedEndAt));
   const [materialsBusy, setMaterialsBusy] = useState(false);
   const [draftMaterials, setDraftMaterials] = useState<DraftMaterial[]>([]);
   const [training, setTraining] = useState<Training>({
@@ -101,6 +102,7 @@ export function TrainingEditor({ id, copyFrom, initialPaperId }: { id?: string; 
   const [dirty, setDirty] = useState(false);
   const [step, setStep] = useState(0);
   const [preview, setPreview] = useState(false);
+  const [acknowledgedTraining, setAcknowledgedTraining] = useState<number | null>(null);
   useEffect(() => {
     let active = true;
     if (id || copyFrom)
@@ -385,6 +387,14 @@ export function TrainingEditor({ id, copyFrom, initialPaperId }: { id?: string; 
   };
   return (
     <ProfileShell>
+      <Modal
+        title="编辑培训材料"
+        visible={inProgress && !!id && !copyFrom && !loading && !error && training.id === Number(id) && acknowledgedTraining !== training.id}
+        footer={<Button onClick={() => setAcknowledgedTraining(training.id)}>确定</Button>}
+        onCancel={() => setAcknowledgedTraining(training.id)}
+      >
+        <p>本次培训正在进行中，修改视频或文件可能会影响学员的学习进度，请谨慎操作。</p>
+      </Modal>
       <Typography.Text link={{ href: "/profile/trainings" }} icon={<IconArrowLeft size="small" />} className="!inline-flex !min-h-8 !items-center !text-sm">返回培训列表</Typography.Text>
       <div className="my-5 flex flex-wrap items-center justify-between gap-3">
         <Typography.Title
@@ -503,8 +513,8 @@ export function TrainingEditor({ id, copyFrom, initialPaperId }: { id?: string; 
                   />
                   {training.id > 0 ? (
                     <>
-                      <TrainingVideos id={training.id} readOnly={started} />
-                      <TrainingMaterials id={training.id} readOnly={started} />
+                      <TrainingVideos id={training.id} readOnly={busy || ended} />
+                      <TrainingMaterials id={training.id} readOnly={busy || ended} />
                     </>
                   ) : (
                     <TrainingDraftMaterials onBusyChange={setMaterialsBusy} items={draftMaterials} disabled={busy} onChange={changeDraftMaterials} uploadRows={uploadRows} onRetryVideo={startUpload} />

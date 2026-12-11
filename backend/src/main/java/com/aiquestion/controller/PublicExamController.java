@@ -39,13 +39,13 @@ PublicExamController {
 
     @Operation(summary = "检查考生是否可以开始或重做考试")
     @GetMapping("/{id}/eligibility")
-    public ApiResponse<Map<String, Object>> eligibility(@PathVariable Long id, @RequestParam String name, @RequestParam String phone, @RequestAttribute(LearnerAccess.PROFILE) Profile learner) {
+    public ApiResponse<Map<String, Object>> eligibility(@PathVariable Long id, @RequestAttribute(LearnerAccess.PROFILE) Profile learner) {
         return service.eligibility(id, learner.userId());
     }
 
     @Operation(summary = "查询考生进行中的考试")
     @GetMapping("/{id}/progress")
-    public ApiResponse<Map<String, Object>> progress(@PathVariable Long id, @RequestParam String name, @RequestParam String phone, @RequestAttribute(LearnerAccess.PROFILE) Profile learner) {
+    public ApiResponse<Map<String, Object>> progress(@PathVariable Long id, @RequestAttribute(LearnerAccess.PROFILE) Profile learner) {
         return service.progress(id, learner.userId());
     }
 

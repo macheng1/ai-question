@@ -2,6 +2,10 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  // Parallel local previews must not overwrite one another's Webpack chunks.
+  ...(process.env.NODE_ENV === "development" && process.env.PORT
+    ? { distDir: `.next-dev-${process.env.PORT}` }
+    : {}),
   experimental: {
     // 兜底弱网下的分片视频转发，避免默认 30s 代理超时中断流式响应。
     proxyTimeout: 120_000,

@@ -77,20 +77,18 @@ public interface TrainingRepository {
       @Param("position") double position,
       @Param("completed") boolean completed);
   List<Map<String, Object>> findVideo(@Param("trainingId") Long trainingId, @Param("videoId") Long videoId);
-  List<Integer> countSessionsBeforeAddingVideo(@Param("trainingId") Long trainingId);
   int insertVideo(
       @Param("trainingId") Long trainingId,
       @Param("title") String title,
       @Param("storagePath") String storagePath,
-      @Param("contentType") String contentType);
-  List<Integer> countCandidateVideoProgress(@Param("videoId") Long videoId);
-  List<Integer> countAdministratorVideoProgress(@Param("videoId") Long videoId);
+      @Param("contentType") String contentType, @Param("generated") GeneratedId generated);
   int deleteVideo(@Param("videoId") Long videoId, @Param("trainingId") Long trainingId);
   int syncEndedExamSchedule(@Param("trainingId") Long trainingId);
 
   int endTraining(@Param("trainingId") Long trainingId);
   List<Map<String, Object>> findReviewVideos(@Param("trainingId") Long trainingId, @Param("employeeId") long employeeId);
   List<Long> findVideoIds(@Param("trainingId") Long trainingId);
+  int renameVideo(@Param("training") long training, @Param("item") long item, @Param("title") String title);
   int updateVideoOrder(@Param("sortOrder") int sortOrder, @Param("trainingId") Long trainingId, @Param("videoId") Long videoId);
   boolean hasVideoReference(@Param("path") String path);
 

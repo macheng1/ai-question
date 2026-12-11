@@ -24,7 +24,17 @@ public class LearnerSessionController {
 
   @PostMapping("/session")
   public ApiResponse<AuthController.AuthResult> confirm(@RequestBody ConfirmCommand command) {
-    var employee = identities.confirm(command.type(), command.id(), command.name(), command.phone());
+    return session(identities.confirm(command.type(), command.id(), command.name(), command.phone()));
+  }
+
+  public record CenterCommand(String name, String phone) {}
+
+  @PostMapping("/session/center")
+  public ApiResponse<AuthController.AuthResult> center(@RequestBody CenterCommand command) {
+    return session(identities.confirmCenter(command.name(), command.phone()));
+  }
+
+  private ApiResponse<AuthController.AuthResult> session(AccountService.Profile employee) {
     var identity = new AccountIdentity(employee.userId(), employee.accountType(), employee.enterpriseId());
     return ApiResponse.ok(new AuthController.AuthResult(employee.userId(), employee.name(), employee.phone(), tokens.issue(identity), employee.accountType(), employee.enterpriseId()));
   }

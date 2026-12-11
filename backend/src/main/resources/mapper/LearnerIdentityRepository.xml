@@ -7,6 +7,9 @@
   <select id="findActiveEmployee" resultType="java.lang.Long">
     SELECT id FROM organization_employee WHERE created_by=#{enterpriseId} AND name=#{name} AND phone=#{phone} AND status='ACTIVE'
   </select>
+  <select id="findCenterCandidates" resultType="java.lang.Long">
+    SELECT id FROM organization_employee WHERE name=#{name} AND phone=#{phone} AND status='ACTIVE' LIMIT 2
+  </select>
   <select id="countOwnedAttempt" resultType="java.lang.Integer">
     SELECT COUNT(*) FROM assessment_attempt a JOIN assessment_participant p ON p.id=a.participant_id JOIN assessment_task t ON t.id=a.task_id WHERE a.id=#{attemptId} AND p.employee_id=#{employeeId} AND t.created_by=#{enterpriseId}
   </select>
