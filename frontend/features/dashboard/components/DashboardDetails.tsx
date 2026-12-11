@@ -157,7 +157,7 @@ export function DashboardDetails({
             render: (_, row) => formatStudyDuration(row.studiedHours),
           },
           {
-            title: summaryHeader("逾期未完成", "学习逾期未完成或考试逾期未通过，每人只计一次。待批阅不算考试逾期。"),
+            title: summaryHeader("逾期未完成", "超过培训截止时间仍未学完（含未开始），或超过考试截止时间仍未通过，每人只计一次。待批阅不算考试逾期。"),
             width: 120,
             render: (_, row) => (
               <Tag color={row.overdue ? "orange" : "grey"}>

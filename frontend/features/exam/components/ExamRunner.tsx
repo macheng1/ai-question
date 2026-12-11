@@ -13,6 +13,7 @@ import { Button, Input, TextArea, Toast, Modal, Radio, RadioGroup, Checkbox, Che
 import { ExamTrainingMaterials } from "@/features/trainings/components/ExamTrainingMaterials";
 import { loadExamLearning, type ExamLearning } from "@/features/trainings/components/ExamTrainingVideos";
 import { isAnswered, questionLabels, readSavedAnswer, type ExamPaper } from "../types";
+import { learningLoginPath } from "@/lib/api/learning-authorization";
 import { loadExamPaper } from "../load-paper";
 import {
   checkPublicExamEligibility,
@@ -30,14 +31,15 @@ async function entryResultUrl(examId: string, direct = false) {
 
 const withTraining = (path: string) => {
   if (typeof window === "undefined") return path;
-  const trainingId = new URLSearchParams(window.location.search).get("trainingId");
-  return trainingId && /^\d+$/.test(trainingId) ? `${path}${path.includes("?") ? "&" : "?"}trainingId=${trainingId}` : path;
+  const source = new URLSearchParams(window.location.search);
+  const trainingId = source.get("trainingId");
+  const url = new URL(path, window.location.origin);
+  if (trainingId && /^\d+$/.test(trainingId)) url.searchParams.set("trainingId", trainingId);
+  if (source.get("fromLearner") === "1") url.searchParams.set("fromLearner", "1");
+  return url.pathname + url.search;
 };
 
-const learningEntry = (examId: string | number) => {
-  const fromLearner = new URLSearchParams(window.location.search).get("direct") === "1";
-  return withTraining(`/kaoshi/${examId}/learning${fromLearner ? "?fromLearner=1" : ""}`);
-};
+const learningEntry = (examId: string | number) => withTraining(`/kaoshi/${examId}/learning`);
 
 const remainingSeconds = (
   startedAt: string | undefined,
@@ -203,7 +205,7 @@ export function ExamRunner({
     if (!learningPage) return;
     const { user, accessToken } = useLearnerStore.getState();
     if (!accessToken || !user?.name || !user.phone) {
-      window.location.replace(withTraining(`/kaoshi/${initialPaper.id}`)); return;
+      window.location.replace(learningLoginPath(window.location.pathname, window.location.search)); return;
     }
     let active = true;
     setName(user.name);
@@ -250,6 +252,7 @@ export function ExamRunner({
     let active = true;
     if (practice || initialStage !== "info" || learningPage) return;
     try {
+      if (new URLSearchParams(window.location.search).get("reauth") === "1") return;
       const persisted = JSON.parse(
         localStorage.getItem("aiquestion-learner-auth") || "null",
       );
@@ -466,10 +469,16 @@ export function ExamRunner({
     }
     setStarting(true);
     try {
+      const entryQuery = new URLSearchParams(window.location.search);
+      const trainingId = entryQuery.get("trainingId");
+      const qrLogin = !learningPage && entryQuery.get("direct") !== "1" && entryQuery.get("fromLearner") !== "1";
+      const loginEntry = qrLogin
+        ? (trainingId && /^\d+$/.test(trainingId) ? `/training/${trainingId}` : `/kaoshi/${paper.id}`)
+        : undefined;
       let eligibility: Awaited<ReturnType<typeof checkPublicExamEligibility>> | undefined;
       // 按已确认的学员身份查历史成绩，先于学习会话与开考请求。
       if (!practice && new URLSearchParams(window.location.search).has("trainingId")) {
-        eligibility = await checkPublicExamEligibility(paper.id, { name, phone });
+        eligibility = await checkPublicExamEligibility(paper.id, { name, phone }, loginEntry);
         if (eligibility.attemptCount > 0) {
           // 点击学习页的“继续考试”与主动进入考试具有相同的含义。
           const direct = learningPage || new URLSearchParams(window.location.search).get("direct") === "1";
@@ -491,7 +500,7 @@ export function ExamRunner({
       if (paper.taskStatus === "DISABLED" || paper.taskStatus === "ENDED" || (paper.endAt && now >= Date.parse(paper.endAt))) throw new Error("考试已结束，不能继续答题");
       if (paper.startAt && now < Date.parse(paper.startAt)) throw new Error("考试尚未开始");
       // 先检查重考资格；服务端 start 接口仍会再次校验，防止并发或绕过前端。
-      eligibility ??= await checkPublicExamEligibility(paper.id, { name, phone });
+      eligibility ??= await checkPublicExamEligibility(paper.id, { name, phone }, loginEntry);
       if (eligibility.pendingReview && eligibility.pendingAttemptId) {
         window.location.assign(withTraining(`/kaoshi/${paper.id}/result?attemptId=${eligibility.pendingAttemptId}`));
         return;
@@ -639,8 +648,15 @@ export function ExamRunner({
   if (stage === "info" && learningPage) {
     if (entryBlocked) return <div className="h5-empty">{entryMessage}</div>;
     if (!learning) return <div className="flex flex-col gap-4 py-8 text-center"><p>{learningError || "正在恢复学习进度…"}</p>{learningError && <Button onClick={() => window.location.reload()}>重新加载</Button>}</div>;
-    const returnFromLearning = () => window.location.assign(new URLSearchParams(window.location.search).get("fromLearner") === "1" ? `/learner/trainings/${new URLSearchParams(window.location.search).get("trainingId")}` : withTraining(reviewAttemptId ? `/kaoshi/${paper.id}/result?attemptId=${reviewAttemptId}` : `/kaoshi/${paper.id}`));
-    return <ExamTrainingMaterials key={JSON.stringify([learning.token, learning.videos.map(video => video.id), learning.materials?.map(material => material.id)])} examId={paper.id} data={learning} starting={starting} onBack={returnFromLearning} onContinue={reviewAttemptId ? returnFromLearning : beginExam} continueLabel={reviewAttemptId ? "返回考试结果" : undefined} />;
+    const returnFromLearning = () => {
+      const query = new URLSearchParams(window.location.search);
+      const trainingId = query.get("trainingId");
+      const path = query.get("fromLearner") === "1" && trainingId && /^\d+$/.test(trainingId)
+        ? `/learner/trainings/${trainingId}`
+        : withTraining(reviewAttemptId ? `/kaoshi/${paper.id}/result?attemptId=${reviewAttemptId}` : `/kaoshi/${paper.id}`);
+      window.location.assign(path);
+    };
+    return <ExamTrainingMaterials onDirectoryChange={setLearning} key={JSON.stringify([learning.token, learning.videos.map(video => video.id), learning.materials?.map(material => material.id)])} examId={paper.id} data={learning} starting={starting} onBack={returnFromLearning} onContinue={reviewAttemptId ? returnFromLearning : beginExam} continueLabel={reviewAttemptId ? "返回考试结果" : undefined} />;
   }
   if (stage === "info") return <Layout.Content className={compact ? "h5-form" : "h5-form h5-content"}>
     <Typography.Title heading={3} className="h5-section-title !text-base !mt-5 !mb-3">填写考生信息</Typography.Title><p className="h5-muted">{practice ? "无需登录，答完即可查看解析。" : "用于记录学习与成绩，请准确填写。"}</p>

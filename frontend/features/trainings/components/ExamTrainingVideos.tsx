@@ -8,8 +8,9 @@ import { useRouter } from "next/navigation";
 import { Button, Progress, Spin, VideoPlayer, Toast } from "@douyinfe/semi-ui";
 import { IconPlay, IconTick, IconClock, IconArrowRight } from "@douyinfe/semi-icons";
 import { confirmLearner } from "@/features/auth/learner-session";
-import { flushActiveProgress, registerProgressSaver } from "../progress-navigation";
-import { createVideoProgressTracker, retryVideoSave } from "../video-progress";
+import { flushActiveProgress, mayLeaveLearning, registerProgressSaver } from "../progress-navigation";
+import { createVideoProgressTracker, isTransientVideoSaveError, retryVideoSave } from "../video-progress";
+import { progressInterruption } from "../progress-interruption";
 import { createProgressQueue } from "../progress-queue";
 import { saveLearningProgress, nextProgressRequestId } from "../progress-transport";
 import { createPlaybackReporter, reportPlayerError, reportPlayerStall } from "../player-error";
@@ -19,9 +20,9 @@ import { apiClient } from "@/lib/api/client";
 export type ExamVideo = { id: number; trainingId: number; title: string; positionSeconds: number; completed: boolean; optional?: boolean };
 export type ExamLearning = { learnerIdentity?: { name: string; phone: string }; materials?: import("./TrainingMaterials").Material[]; token: string; videos: ExamVideo[]; trainings: { id: number; name: string; category?: string; requirementType?: string; surveyEnabled: boolean }[] };
 export const learningBase = (id:string) => Number(id)<0?`/public/courses/${-Number(id)}/learning`:`/public/exams/${id}/learning`;
-export async function loadExamLearning(examId: string, name: string, phone: string) {
+export async function loadExamLearning(examId: string, name: string, phone: string, loginEntry?: string) {
   const id = Number(examId);
-  await confirmLearner(id < 0 ? "TRAINING" : "EXAM", Math.abs(id), name, phone);
+  await confirmLearner(id < 0 ? "TRAINING" : "EXAM", Math.abs(id), name, phone, loginEntry);
   const learnerIdentity = { name: name.trim(), phone: phone.trim() };
   const learning = await apiClient.post<ExamLearning>(learningBase(examId), learnerIdentity);
   return { ...learning, learnerIdentity };
@@ -31,8 +32,8 @@ const STALL_RECOVERY_MS = 10_000;
 const MAX_AUTO_STALL_RELOADS = 2;
 
 /** 观看完成以服务端确认的进度为准，尚未观看的片段不能通过拖动跳过。 */
-export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting, continueLabel = "开始考试", onProgress, reviewTrainingId }: {
-  reviewTrainingId?: string; examId: string; data: ExamLearning; onBack: () => void; onContinue: () => void; starting: boolean; continueLabel?: string; onProgress?: (video: ExamVideo) => void;
+export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting, continueLabel = "开始考试", onProgress, reviewTrainingId, onDirectoryChange }: {
+  onDirectoryChange?: (data: ExamLearning) => void; reviewTrainingId?: string; examId: string; data: ExamLearning; onBack: () => void; onContinue: () => void; starting: boolean; continueLabel?: string; onProgress?: (video: ExamVideo) => void;
 }) {
   const router = useRouter();
   const [leaving, setLeaving] = useState(false);
@@ -81,7 +82,7 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
     setLeaving(true);
     try {
       player.current?.pause();
-      await flushActiveProgress();
+      if (!await mayLeaveLearning(undefined,undefined,m=>Toast.warning(m))) return;
       router.push("/learner");
     } catch (e) {
       Toast.error(e instanceof Error ? e.message : "进度保存失败，请重试");
@@ -198,6 +199,7 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
     let requested = false, finishRequested = false, initialized = false, blocked = false;
     let refreshRequested = false, savedComplete = video.completed, synchronizing = false;
     let playbackSync = false, synchronizedPlay = false;
+    let progressRetired = false;
     let savingPromise: Promise<void> | null = null;
     const tracker = createVideoProgressTracker(confirmed, performance.now());
     setSaveError(""); setNotice(""); setSaving(false);
@@ -227,7 +229,7 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
       },
     });
     const persist = (finished = false): Promise<void> => {
-      if (!alive) return Promise.resolve();
+      if (!alive || progressRetired) return Promise.resolve();
       if (synchronizing) return Promise.reject(new Error("正在同步进度，请稍候"));
       requested = true; finishRequested ||= finished;
       if (finished) setSaving(true);
@@ -248,8 +250,8 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
     retrySave.current = () => persist(element.ended);
     // Re-read authoritative state only after every old write has settled. The new
     // player gets a fresh queue; a permanently rejected batch cannot trap recovery.
-    recover.current = async (resumeEpoch) => {
-      if (synchronizing) return;
+    let syncTask: Promise<void> | undefined;
+    const synchronize = async (resumeEpoch?: number) => {
       synchronizing = true; setRecovering(true); element.pause();
       try {
         await savingPromise?.catch(() => {});
@@ -257,7 +259,11 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
         const fresh = await apiClient.post<ExamLearning>(learningBase(examId), data.learnerIdentity);
         if (!alive) return;
         const current = fresh.videos.find(v => v.id === video.id);
-        if (!current) throw new Error("当前视频已不可用，请返回培训页面刷新目录");
+        if (!current) {
+          progressRetired = true;
+          onDirectoryChange?.({...fresh, learnerIdentity:data.learnerIdentity});
+          throw new Error("当前视频已不可用，请返回培训页面刷新目录。进度以最后一次保存为准。");
+        }
         setVideos(old => old.map(v => fresh.videos.find(x => x.id === v.id) || v));
         onProgress?.(current);
         blocked = true;
@@ -268,9 +274,37 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
           report("RESYNC_FAILED");
           setSaveError(e instanceof Error ? e.message : "同步失败，请重试");
         }
+        throw e;
       } finally { synchronizing = false; if (alive) setRecovering(false); }
     };
-    const unregister = registerProgressSaver(async () => { element.pause(); await persist(element.ended); });
+    recover.current = async resumeEpoch => {
+      syncTask ??= synchronize(resumeEpoch).finally(() => { syncTask = undefined; });
+      await syncTask.catch(() => {});
+    };
+    const unregister = registerProgressSaver(async () => {
+      element.pause();
+      try {
+        if (syncTask) {
+          resumeAfterReload.current = undefined;
+          await syncTask;
+          resumeAfterReload.current = undefined;
+          return;
+        }
+        await persist(element.ended);
+      } catch (error) {
+        if (progressRetired) return;
+        const identity = data.learnerIdentity;
+        const reason = await progressInterruption(error, "video", identity && (async () => {
+          const fresh = await apiClient.post<ExamLearning>(learningBase(examId), identity);
+          const present = fresh.videos.some(item => item.id === video.id);
+          if (!present && alive) onDirectoryChange?.({...fresh, learnerIdentity:identity});
+          return present;
+        }));
+        if (!reason) throw error;
+        progressRetired = true;
+        Toast.warning(reason);
+      }
+    });
     const metadata = () => {
       tracker.reset(confirmed, performance.now());
       element.currentTime = Math.min(confirmed, element.duration);
@@ -353,8 +387,8 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
               setNotice("进度已同步，请点击继续播放。");
             }
           }
-        } catch {
-          if (retryingBlockedSave && alive && !leavingRef.current && !synchronizing) {
+        } catch (error) {
+          if (!isTransientVideoSaveError(error) && retryingBlockedSave && alive && !leavingRef.current && !synchronizing) {
             await recover.current?.(playEpoch);
           }
         }
@@ -409,7 +443,7 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
       <Typography.Title heading={1} className="h5-video-title !text-xl !leading-7 !mb-2">{video?.title || "培训视频学习"}</Typography.Title><p className="h5-muted">{reviewTrainingId ? "回看不计入学习时长，也不改变学习记录。" : Number(examId)<0?"请完整观看必学视频，进度自动保存。":"请完整观看必学视频。学习期间不占用考试答题时间。"}</p>
       {!reviewTrainingId && <><div className="h5-lesson-progress"><Typography.Title heading={2} className="!text-sm">课程完成进度</Typography.Title><span>{completedCount} / {requiredVideos.length} 节必学</span></div>
       <Progress percent={allCompleted ? 100 : Math.round(completedCount / requiredVideos.length * 100)} stroke="#53ab8b" showInfo={false} /></>}
-      <div className="h5-lesson-list">{videos.map((v, i) => <Button key={v.id} block className={`h5-lesson ${v.id === selectedId ? "selected" : ""}`} theme="borderless" icon={v.completed ? <IconTick /> : <IconPlay />} disabled={saving || starting || leaving || recovering} onClick={async () => { try { player.current?.pause(); await retrySave.current?.(); setSelectedId(v.id); } catch(e) { Toast.error(e instanceof Error?e.message:"进度保存失败，请重试"); } }}>{i + 1}. {v.title}{!reviewTrainingId && <> · {v.optional ? "选学" : v.completed ? "已完成" : "待完成"}</>}</Button>)}</div>
+      <div className="h5-lesson-list">{videos.map((v, i) => <Button key={v.id} block className={`h5-lesson ${v.id === selectedId ? "selected" : ""}`} theme="borderless" icon={v.completed ? <IconTick /> : <IconPlay />} disabled={saving || starting || leaving || recovering} onClick={async () => { try { player.current?.pause(); await flushActiveProgress(); setSelectedId(v.id); } catch(e) { Toast.error(e instanceof Error?e.message:"进度保存失败，请重试"); } }}>{i + 1}. {v.title}{!reviewTrainingId && <> · {v.optional ? "选学" : v.completed ? "已完成" : "待完成"}</>}</Button>)}</div>
       {(notice || saveError) && <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label="视频恢复操作">
         {notice && <Button disabled={recovering || !!saveError} onClick={() => void player.current?.play().catch(() => setNotice("请点击播放器中的播放按钮继续。"))}>继续播放</Button>}
         {saveError && <>
@@ -422,6 +456,6 @@ export function ExamTrainingVideos({ examId, data, onBack, onContinue, starting,
       </div>}
 
     </div>
-    <div className="h5-bottom">{!reviewTrainingId && <><p>{allCompleted ? "必学视频已完成，可以继续" : "请先完成必学视频"}</p><Button block theme="solid" className="h5-primary" size="large" disabled={!allCompleted || saving || starting || leaving || recovering} loading={starting} onClick={onContinue}>{allCompleted ? continueLabel : "请先完成视频学习"}<IconArrowRight /></Button></>}<Button block theme="borderless" className="h5-link" disabled={saving || starting || leaving || recovering} onClick={async () => { try { player.current?.pause(); await retrySave.current?.(); onBack(); } catch(e) { Toast.error(e instanceof Error?e.message:"进度保存失败，请重试"); } }}>{reviewTrainingId ? "返回" : "返回填写信息"}</Button><Button block theme="borderless" className="h5-link" disabled={saving || starting || leaving || recovering} loading={leaving} onClick={() => void backToPersonalCenter()}>返回个人中心</Button></div>
+    <div className="h5-bottom">{!reviewTrainingId && <><p>{allCompleted ? "必学视频已完成，可以继续" : "请先完成必学视频"}</p><Button block theme="solid" className="h5-primary" size="large" disabled={!allCompleted || saving || starting || leaving || recovering} loading={starting} onClick={onContinue}>{allCompleted ? continueLabel : "请先完成视频学习"}<IconArrowRight /></Button></>}<Button block theme="borderless" className="h5-link" disabled={saving || starting || leaving || recovering} onClick={async () => { try { player.current?.pause(); if(await mayLeaveLearning(undefined,undefined,m=>Toast.warning(m)))onBack(); } catch(e) { Toast.error(e instanceof Error?e.message:"进度保存失败，请重试"); } }}>{reviewTrainingId ? "返回" : "返回填写信息"}</Button><Button block theme="borderless" className="h5-link" disabled={saving || starting || leaving || recovering} loading={leaving} onClick={() => void backToPersonalCenter()}>返回个人中心</Button></div>
   </Layout.Content>;
 }

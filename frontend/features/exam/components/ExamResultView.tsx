@@ -26,15 +26,18 @@ export function ExamResultView(props: ExamResultViewProps) {
     question.kind === "judge" ? (optionsFor(question).find(option => option.key === value)?.text || value) : value,
   ).join("、");
   const [trainingId, setTrainingId] = useState<string>();
+  const [fromLearner, setFromLearner] = useState(false);
   const [fromHistory, setFromHistory] = useState(false);
   useEffect(() => {
     const query = new URLSearchParams(window.location.search);
     const id = query.get("trainingId");
     setTrainingId(id && /^\d+$/.test(id) ? id : "");
+    setFromLearner(query.get("fromLearner") === "1");
     setFromHistory(query.get("from") === "history");
   }, []);
   const withContext = (path: string) => {
     const context = fromHistory ? "from=history" : trainingId ? `trainingId=${trainingId}` : "";
+    if (fromLearner && !fromHistory) path += `${path.includes("?") ? "&" : "?"}fromLearner=1`;
     return context ? `${path}${path.includes("?") ? "&" : "?"}${context}` : path;
   };
   const [history, setHistory] = useState<{ task: string; attemptId?: string; passed: boolean }>();
@@ -80,7 +83,7 @@ export function ExamResultView(props: ExamResultViewProps) {
       {!reviewing && <>
         <dl className="h5-result-meta"><div><dt>考生</dt><dd>{candidateName || "—"}{candidatePhone ? ` · ${candidatePhone}` : ""}</dd></div><div><dt>提交时间</dt><dd>{dateLabel(submittedAt)}</dd></div><div><dt>试卷</dt><dd>{paper.questions.length} 题 · 限时 {paper.duration} 分钟</dd></div><div><dt>答题次数</dt><dd>第 {attemptNo || 1} 次</dd></div></dl>
         {!practice && trainingId !== undefined && !fromHistory && <TrainingExamLinks examId={paper.id} />}
-        <div className="h5-result-links print-hidden">{canRetake && <a href={trainingId ? `/training/${trainingId}?exam=1` : `/kaoshi/${paper.id}?direct=1`}>重新考试（还可 {remainingAttempts} 次）</a>}{!fromHistory && trainingId && <a href={`/training/${trainingId}?review=1`}>回看培训材料</a>}<a href="/learner">返回个人中心</a></div>
+        <div className="h5-result-links print-hidden">{canRetake && <a href={trainingId ? `/training/${trainingId}?exam=1&fromLearner=${fromLearner ? 1 : 0}` : `/kaoshi/${paper.id}?direct=1&fromLearner=${fromLearner ? 1 : 0}`}>重新考试（还可 {remainingAttempts} 次）</a>}{!fromHistory && trainingId && <a href={`/training/${trainingId}?review=1&fromLearner=${fromLearner ? 1 : 0}`}>回看培训材料</a>}<a href="/learner">返回个人中心</a></div>
       </>}
       {reviewing && (showAnswers ? <>
         <div className="h5-detail-tabs print-hidden"><Button theme="borderless" className={!wrongOnly ? "active" : ""} onClick={() => setWrongOnly(false)}>全部题目（{paper.questions.length}）</Button><Button theme="borderless" className={wrongOnly ? "active" : ""} onClick={() => setWrongOnly(true)}>只看错题（{wrongCount}）</Button></div>
