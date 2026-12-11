@@ -1636,9 +1636,9 @@ class MyBatisMigrationIntegrationTest {
     var transfer=Map.of("name","测试学员","phone",phone,"departmentId",nextDepartment,"status","ACTIVE");
     request(put("/management/employees/"+employee).header("Authorization",authorization),transfer);
     assertEquals(nextDepartment,jdbc.queryForObject("SELECT department_id FROM organization_employee WHERE id=?",Long.class,employee));
-    List<Long> expected=new ArrayList<>(List.of(oldCourse,examCourse,current,future,noDeadline,elective)); Collections.sort(expected);
+    List<Long> expected=new ArrayList<>(List.of(oldCourse,examCourse,current,noDeadline,ended,elective,exactBoundary)); Collections.sort(expected);
     assertEquals(expected,jdbc.queryForList("SELECT training_id FROM training_audience WHERE employee_id=? ORDER BY training_id",Long.class,employee),
-        "Ended, boundary and unrelated courses must not be added; elective courses must be added");
+        "Future courses must not be added; started published courses are added regardless of end time or requirement type");
     assertEquals(entry.get("token"),learning.learning(-oldCourse,"测试学员",phone).get("token"));
     assertNotNull(learning.learning(-current,"测试学员",phone).get("token"));
     var allAssignments=jdbc.queryForList("SELECT * FROM training_audience WHERE employee_id=? ORDER BY training_id",employee);
@@ -1664,7 +1664,7 @@ class MyBatisMigrationIntegrationTest {
     assertNotNull(learning.learning(-current,"测试学员",phone).get("token"));
   }
 
-  @Test void automaticAssignmentChecksBeijingDeadlineAgainUnderLockIncludingExactBoundary() throws Exception {
+  @Test void automaticAssignmentChecksBeijingStartAgainUnderLockIncludingExactBoundary() throws Exception {
     long course=createTraining(null,false);
     try(var sql=sqlSessions.openSession(true); var statement=sql.getConnection().createStatement()) {
       var repository=sql.getMapper(RequiredTrainingAssignmentRepository.class);
@@ -1672,16 +1672,16 @@ class MyBatisMigrationIntegrationTest {
         // Freeze the database clock, then deliberately use UTC as the session timezone.
         statement.execute("SET timestamp=1795510800");
         statement.execute("SET time_zone='+00:00'");
-        statement.executeUpdate("UPDATE training SET end_at=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 8 HOUR) WHERE id="+course);
+        statement.executeUpdate("UPDATE training SET start_at=DATE_ADD(DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 8 HOUR),INTERVAL 1 SECOND) WHERE id="+course);
         assertTrue(repository.findMatchingTrainings(owner,department).isEmpty());
         assertTrue(repository.lockMatchingTraining(course,owner,department).isEmpty());
-        statement.executeUpdate("UPDATE training SET end_at=DATE_ADD(DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 8 HOUR),INTERVAL 1 SECOND) WHERE id="+course);
+        statement.executeUpdate("UPDATE training SET start_at=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 8 HOUR) WHERE id="+course);
         assertEquals(1,repository.findMatchingTrainings(owner,department).size());
         assertEquals(1,repository.lockMatchingTraining(course,owner,department).size());
-        // A candidate can expire after the initial scan; the locking lookup must exclude it.
-        statement.executeUpdate("UPDATE training SET end_at=DATE_SUB(DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 8 HOUR),INTERVAL 1 SECOND) WHERE id="+course);
+        // A start time can be moved into the future after the initial scan; the locking lookup must exclude it.
+        statement.executeUpdate("UPDATE training SET start_at=DATE_ADD(DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 8 HOUR),INTERVAL 1 SECOND) WHERE id="+course);
         assertTrue(repository.lockMatchingTraining(course,owner,department).isEmpty());
-        statement.executeUpdate("UPDATE training SET end_at=NULL WHERE id="+course);
+        statement.executeUpdate("UPDATE training SET start_at=NULL WHERE id="+course);
         assertEquals(1,repository.findMatchingTrainings(owner,department).size());
         assertEquals(1,repository.lockMatchingTraining(course,owner,department).size());
       } finally {

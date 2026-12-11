@@ -15,7 +15,17 @@
     WHERE 1=1
   </sql>
   <select id="findRequiredExams" resultType="java.util.LinkedHashMap">
-    SELECT DISTINCT exam.id taskId, exam.allow_retake allowRetake, exam.max_attempts maxAttempts,
+    SELECT DISTINCT t.id trainingId, exam.id taskId, exam.allow_retake allowRetake, exam.max_attempts maxAttempts,
+           (SELECT latest_attempt.status
+              FROM assessment_participant latest_participant
+              JOIN assessment_attempt latest_attempt ON latest_attempt.participant_id=latest_participant.id
+             WHERE latest_participant.employee_id=ta.employee_id AND latest_attempt.task_id=exam.id
+             ORDER BY (latest_attempt.status='SUBMITTED' AND latest_attempt.passed=1) DESC,latest_attempt.id DESC LIMIT 1) latestStatus,
+           (SELECT latest_attempt.passed
+              FROM assessment_participant latest_participant
+              JOIN assessment_attempt latest_attempt ON latest_attempt.participant_id=latest_participant.id
+             WHERE latest_participant.employee_id=ta.employee_id AND latest_attempt.task_id=exam.id
+             ORDER BY (latest_attempt.status='SUBMITTED' AND latest_attempt.passed=1) DESC,latest_attempt.id DESC LIMIT 1) latestPassed,
            (exam.status='ENDED' OR exam.end_at &lt;= CURRENT_TIMESTAMP(3)) expired
     <include refid="requiredAudience"/> AND ta.employee_id=#{employeeId}
   </select>

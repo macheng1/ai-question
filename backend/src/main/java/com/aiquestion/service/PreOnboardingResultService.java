@@ -31,6 +31,8 @@ public class PreOnboardingResultService {
     long owner = RepositoryRows.longValue(employee, "enterpriseId");
     var required = persistence.findRequiredExams(employeeId);
     if (required.stream().noneMatch(exam -> RepositoryRows.longValue(exam, "taskId") == taskId)) return;
+    HrLog.info(owner, "hr.result scope batch={} employeeId={} trigger={} exams={}",
+        employee.get("batchCode"), employeeId, trigger, describeExams(required));
     HrLog.info(owner, "hr.result evaluating batch={} employeeId={} examId={} trigger={} requiredExams={}",
         employee.get("batchCode"), employeeId, taskId, trigger, required.size());
     boolean allPassed = true;
@@ -38,18 +40,28 @@ public class PreOnboardingResultService {
       var attempts = persistence.findLatestAttempt(employeeId, RepositoryRows.longValue(exam, "taskId"));
       // 新一轮正在作答或待阅时，不能用上一轮成绩提前结算。
       if (attempts.isEmpty() || !"SUBMITTED".equals(attempts.get(0).get("status"))) {
-        HrLog.info(owner, "hr.result waiting employeeId={} examId={} reason={}", employeeId, exam.get("taskId"),
-            attempts.isEmpty() ? "not_started" : attempts.get(0).get("status"));
+        HrLog.info(owner, "hr.result blocked employeeId={} trainingId={} examId={} reason={} attemptStatus={}", employeeId,
+            exam.get("trainingId"), exam.get("taskId"), attempts.isEmpty() ? "not_started" : "attempt_not_submitted",
+            attempts.isEmpty() ? "NONE" : attempts.get(0).get("status"));
         return;
       }
       var latest = attempts.get(0);
-      if (RepositoryRows.booleanValue(latest, "passed")) continue;
+      if (RepositoryRows.booleanValue(latest, "passed")) {
+        HrLog.info(owner, "hr.result exam_final employeeId={} trainingId={} examId={} status={} passed={} used={} limit={} expired={}",
+            employeeId, exam.get("trainingId"), exam.get("taskId"), latest.get("status"), latest.get("passed"),
+            latest.get("attemptCount"), exam.get("maxAttempts"), exam.get("expired"));
+        continue;
+      }
       if (RepositoryRows.booleanValue(exam, "allowRetake") && !RepositoryRows.booleanValue(exam, "expired")
           && RepositoryRows.intValue(latest, "attemptCount") < RepositoryRows.intValue(exam, "maxAttempts")) {
-        HrLog.info(owner, "hr.result waiting employeeId={} examId={} reason=retake_available used={} limit={}",
-            employeeId, exam.get("taskId"), latest.get("attemptCount"), exam.get("maxAttempts"));
+        HrLog.info(owner, "hr.result blocked employeeId={} trainingId={} examId={} reason=retake_available attemptStatus={} passed={} used={} limit={}",
+            employeeId, exam.get("trainingId"), exam.get("taskId"), latest.get("status"), latest.get("passed"),
+            latest.get("attemptCount"), exam.get("maxAttempts"));
         return;
       }
+      HrLog.info(owner, "hr.result exam_final employeeId={} trainingId={} examId={} status={} passed={} used={} limit={} expired={}",
+          employeeId, exam.get("trainingId"), exam.get("taskId"), latest.get("status"), latest.get("passed"),
+          latest.get("attemptCount"), exam.get("maxAttempts"), exam.get("expired"));
       allPassed = false;
     }
     String result = allPassed ? "PASS" : "FAIL";
@@ -80,5 +92,11 @@ public class PreOnboardingResultService {
       HrLog.info(owner, "hr.result duplicate employeeId={} requestId={}", employeeId, requestId);
       // A unique employee callback task makes the completion hook idempotent.
     }
+  }
+
+  private static String describeExams(List<Map<String, Object>> exams) {
+    return exams.stream().map(exam -> "trainingId=" + exam.get("trainingId") + ",examId=" + exam.get("taskId")
+        + ",status=" + exam.getOrDefault("latestStatus", "UNKNOWN") + ",passed=" + exam.getOrDefault("latestPassed", "UNKNOWN"))
+        .collect(java.util.stream.Collectors.joining(";", "[", "]"));
   }
 }
