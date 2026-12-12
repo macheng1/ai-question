@@ -98,10 +98,23 @@ public class PreOnboardingCallbackService {
   private void send(Map<String, Object> task, boolean refreshed) {
     long started = System.nanoTime();
     Map<String, Object> source = payload(task.get("payload"));
-    Map<String, Object> identity = source.get("userIdentity") instanceof Map<?, ?> map
-        ? castMap(map) : Map.of();
-    String phone = String.valueOf(identity.getOrDefault("phone", "")).trim();
     String result = String.valueOf(source.getOrDefault("result", "")).trim();
+    Map<String, Object> request;
+    if (source.get("callbackRequest") instanceof Map<?, ?> requestMap) {
+      request = new LinkedHashMap<>(castMap(requestMap));
+    } else {
+      // Backward compatibility for callback tasks queued before callbackRequest was persisted.
+      Map<String, Object> identity = source.get("userIdentity") instanceof Map<?, ?> map
+          ? castMap(map) : Map.of();
+      String legacyPhone = String.valueOf(identity.getOrDefault("phone", "")).trim();
+      request = buildCallbackRequest("", legacyPhone, result, operator, printCost);
+    }
+    Map<String, Object> datajson = request.get("datajson") instanceof Map<?, ?> map ? castMap(map) : Map.of();
+    Object datasValue = datajson.get("datas");
+    Map<?, ?> firstRow = datasValue instanceof java.util.List<?> datas && !datas.isEmpty() && datas.get(0) instanceof Map<?, ?> row
+        ? row : Map.of();
+    Map<?, ?> mainTable = firstRow.get("mainTable") instanceof Map<?, ?> table ? table : Map.of();
+    String phone = String.valueOf(mainTable.get("yddh") == null ? "" : mainTable.get("yddh")).trim();
     if (!phone.matches("^1[0-9]{10}$")) throw new IllegalArgumentException("回传员工手机号不合法");
     if (!"PASS".equals(result) && !"FAIL".equals(result)) throw new IllegalArgumentException("回传结果不合法");
     String accessToken;
@@ -112,7 +125,7 @@ public class PreOnboardingCallbackService {
           task.get("id"), task.get("requestId"), error.getClass().getSimpleName(), safeTokenError(error));
       throw error;
     }
-    Map<String, Object> request = buildCallbackRequest(accessToken, phone, result, operator, printCost);
+    request.put("access_token", accessToken);
     log.info("hr.callback request taskId={} requestId={} url={} contentType={} body={}",
         task.get("id"), task.get("requestId"), safeUrl(endpoint), MediaType.APPLICATION_JSON, safeJson(request));
     var response = client.post().uri(endpoint).contentType(MediaType.APPLICATION_JSON)

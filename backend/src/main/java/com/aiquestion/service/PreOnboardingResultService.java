@@ -5,6 +5,7 @@ import com.aiquestion.repository.RepositoryRows;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.OffsetDateTime;
 import java.util.*;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -13,10 +14,16 @@ public class PreOnboardingResultService {
   private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(PreOnboardingResultService.class);
   private final PreOnboardingResultRepository persistence;
   private final ObjectMapper mapper;
+  private final String operator;
+  private final boolean printCost;
 
-  public PreOnboardingResultService(PreOnboardingResultRepository persistence, ObjectMapper mapper) {
+  public PreOnboardingResultService(PreOnboardingResultRepository persistence, ObjectMapper mapper,
+      @Value("${integration.pre-onboarding.laixin-operator:}") String operator,
+      @Value("${integration.pre-onboarding.laixin-print-cost:false}") boolean printCost) {
     this.persistence = persistence;
     this.mapper = mapper;
+    this.operator = operator == null ? "" : operator.trim();
+    this.printCost = printCost;
   }
 
   @Transactional
@@ -90,14 +97,20 @@ public class PreOnboardingResultService {
     }
     String batchCode = String.valueOf(employee.getOrDefault("batchCode", ""));
     String requestId = "AIQ-RESULT-" + employeeId + "-" + taskId + "-" + System.currentTimeMillis();
-    Map<String, Object> identity = new LinkedHashMap<>();
-    identity.put("externalUserId", employee.get("externalUserId"));
-    identity.put("localUserIdentity", "AIQ-EMPLOYEE-" + employeeId);
-    identity.put("name", employee.get("name"));
-    identity.put("phone", employee.get("phone"));
+    Map<String, Object> mainTable = new LinkedHashMap<>();
+    mainTable.put("pxzt", allPassed ? "0" : "1");
+    mainTable.put("yddh", employee.get("phone"));
+    Map<String, Object> datajson = new LinkedHashMap<>();
+    datajson.put("operationinfo", Map.of("printCost", String.valueOf(printCost)));
+    datajson.put("datas", List.of(Map.of("mainTable", mainTable)));
+    datajson.put("header", Map.of("operator", operator));
+    Map<String, Object> callbackRequest = new LinkedHashMap<>();
+    callbackRequest.put("access_token", "[发送时动态获取，不落库]");
+    callbackRequest.put("datajson", datajson);
     Map<String, Object> payload = new LinkedHashMap<>();
-    payload.put("requestId", requestId); payload.put("batchCode", batchCode); payload.put("userIdentity", identity);
+    payload.put("requestId", requestId); payload.put("batchCode", batchCode); payload.put("employeeId", employeeId);
     payload.put("result", result); payload.put("completedAt", OffsetDateTime.now().toString());
+    payload.put("callbackRequest", callbackRequest);
     try {
       String json = mapper.writeValueAsString(payload);
       if (persistence.updateCallbackTask(employeeId, requestId, result, json) == 0)
