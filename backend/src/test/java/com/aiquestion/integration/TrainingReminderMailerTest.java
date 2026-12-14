@@ -11,12 +11,27 @@ import org.springframework.mail.*;
 import org.springframework.mail.javamail.JavaMailSender;
 
 class TrainingReminderMailerTest {
+  private final org.springframework.mock.web.MockHttpServletRequest request = new org.springframework.mock.web.MockHttpServletRequest();
+  private final org.springframework.web.context.request.RequestAttributes previous =
+      org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+
+  @org.junit.jupiter.api.BeforeEach void bindRequest() {
+    request.addHeader("Origin", "https://example.com");
+    request.addHeader("Host", "example.com");
+    org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+        new org.springframework.web.context.request.ServletRequestAttributes(request));
+  }
+
+  @org.junit.jupiter.api.AfterEach void restoreRequest() {
+    org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(previous);
+  }
+
   @SuppressWarnings("unchecked")
   private TrainingReminderMailer mailer(JavaMailSender sender) {
     var provider = (ObjectProvider<JavaMailSender>) mock(ObjectProvider.class);
     when(provider.getIfAvailable()).thenReturn(sender);
     when(provider.getObject()).thenReturn(sender);
-    return new TrainingReminderMailer(provider, "smtp.example.com", "sender@example.com", "https://example.com");
+    return new TrainingReminderMailer(provider, "smtp.example.com", "sender@example.com");
   }
 
   @Test void rosterRetainsOnlyFailedRecipientsAndContinuesSending() {
@@ -30,13 +45,24 @@ class TrainingReminderMailerTest {
     verify(sender, times(2)).send(any(MimeMessage.class));
   }
 
+  @Test void forwardingTimeoutIsUnconfirmed() {
+    var sender = mock(JavaMailSender.class);
+    when(sender.createMimeMessage()).thenAnswer(call -> new MimeMessage(Session.getInstance(new Properties())));
+    doThrow(new MailSendException("timeout", new java.net.SocketTimeoutException())).when(sender).send(any(MimeMessage.class));
+    var result = mailer(sender).sendIncompleteRoster(List.of("a@example.org"), new byte[]{1}, 1);
+    assertTrue(result.get(0).uncertain());
+    verify(sender).send(any(MimeMessage.class));
+  }
+
   @Test void learnerReportsErrorAndSuccessSeparately() {
     var sender = mock(JavaMailSender.class);
     doThrow(new MailSendException("failed", new java.net.SocketTimeoutException())).doNothing()
         .when(sender).send(any(SimpleMailMessage.class));
     var mailer = mailer(sender);
     List<Map<String,Object>> rows = List.of(Map.of("name", "学员", "trainingName", "培训", "trainingId", 1));
-    assertTrue(mailer.sendLearnerOverdue("a@example.com", rows).contains("超时"));
+    var issue = mailer.sendLearnerOverdue("a@example.com", rows);
+    assertTrue(issue.uncertain());
+    assertTrue(issue.reason().contains("待确认"));
     assertNull(mailer.sendLearnerOverdue("a@example.com", rows));
   }
 
@@ -52,5 +78,55 @@ class TrainingReminderMailerTest {
     assertFalse((mail.getSubject()+mail.getText()).contains("逾期"));
     assertTrue(mail.getText().contains("https://example.com/training/1"));
     assertTrue(mail.getText().contains("https://example.com/training/2"));
+  }
+
+  @Test void usesBrowserSiteAcrossTemplatesBehindProxy() {
+    var sender = mock(JavaMailSender.class);
+    var mailer = mailer(sender);
+    List<Map<String,Object>> rows = List.of(Map.of("name","小李","trainingId",18,"trainingName","礼仪"));
+    request.removeHeader("Origin");
+    request.addHeader("Origin","https://learn.example.org:58460");
+    request.addHeader("Referer","https://learn.example.org:58460/profile/dashboard?employeeId=1");
+    request.addHeader("X-Forwarded-Host","inside.example.org:13000");
+    mailer.sendLearnerIncomplete("a@example.com",rows);
+    mailer.sendLearnerOverdue("a@example.com",rows);
+    mailer.send("a@example.com","小李",18,"礼仪",List.of("逾期"),"今天","明天");
+    request.removeHeader("Origin");
+    request.removeHeader("Referer");
+    request.addHeader("Referer","http://inside.example.org:13000/profile/dashboard?employeeId=1");
+    mailer.sendLearnerIncomplete("a@example.com",rows);
+    var captured = org.mockito.ArgumentCaptor.forClass(SimpleMailMessage.class);
+    verify(sender,times(4)).send(captured.capture());
+    var messages = captured.getAllValues();
+    for (int i=0; i<messages.size(); i++) {
+      String base = i<3 ? "https://learn.example.org:58460" : "http://inside.example.org:13000";
+      assertTrue(messages.get(i).getText().contains(base+"/training/18"));
+      assertFalse(messages.get(i).getText().contains("employeeId"));
+    }
+  }
+
+  @Test void originAloneRequiresMatchingHostAndRejectsCrossSiteRequests() {
+    var mailer = mailer(mock(JavaMailSender.class));
+    assertEquals("https://example.com", mailer.requireConfigured());
+    request.addHeader("X-Forwarded-Host", "other.example.org");
+    assertThrows(com.aiquestion.common.BusinessException.class, mailer::requireConfigured);
+    request.removeHeader("X-Forwarded-Host");
+    request.addHeader("Sec-Fetch-Site", "cross-site");
+    assertThrows(com.aiquestion.common.BusinessException.class, mailer::requireConfigured);
+  }
+
+  @Test void refusesMissingOrConflictingOriginsBeforeSending() {
+    var sender = mock(JavaMailSender.class);
+    var mailer = mailer(sender);
+    request.removeHeader("Origin");
+    assertThrows(com.aiquestion.common.BusinessException.class, mailer::requireConfigured);
+    request.addHeader("Referer","https://example.com/profile/dashboard");
+    for (String bad : List.of("https://example.com:8443","https://other.org","https://evil@example.com",
+        "null","http://example.com","https://example.com/path","javascript:alert(1)")) {
+      request.removeHeader("Origin");
+      request.addHeader("Origin",bad);
+      assertThrows(com.aiquestion.common.BusinessException.class, mailer::requireConfigured);
+    }
+    verifyNoInteractions(sender);
   }
 }

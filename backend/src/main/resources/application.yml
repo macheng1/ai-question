@@ -62,7 +62,6 @@ management:
 app:
   reminder:
     from: ${MAIL_FROM:}
-    public-url: ${APP_PUBLIC_URL:}
   trace-header: X-Trace-Id
   redis-key-prefix: ${REDIS_KEY_PREFIX:aiquestion:}
   upload:

@@ -27,12 +27,16 @@ public final class MailFailureDetails {
     return result;
   }
 
+  public static boolean uncertain(Throwable error) {
+    return causes(error).stream().anyMatch(e -> e instanceof java.net.SocketTimeoutException
+        || e instanceof java.util.concurrent.TimeoutException || e instanceof java.net.http.HttpTimeoutException);
+  }
+
   public static String describe(Throwable error) {
+    if (uncertain(error)) return "发送结果待确认：邮件服务超时，请先核对收件情况，避免重复发送";
     var causes = causes(error);
     if (causes.stream().anyMatch(e -> e instanceof MailAuthenticationException || e instanceof jakarta.mail.AuthenticationFailedException))
       return "邮件服务器认证失败，请检查发件账号及授权码";
-    if (causes.stream().anyMatch(e -> e instanceof java.net.SocketTimeoutException))
-      return "邮件连接、读取或写入超时（超时设置为60秒），发送结果可能尚未确认，请核对收件情况";
     if (causes.stream().anyMatch(e -> e instanceof java.net.UnknownHostException))
       return "无法解析邮件服务器地址，请检查邮件服务器配置和DNS";
     if (causes.stream().anyMatch(e -> e instanceof javax.net.ssl.SSLException))

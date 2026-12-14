@@ -1,13 +1,16 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { useMountedRef } from "@/lib/hooks/useMountedRef";
 import { Banner, Button, Input, Modal, Toast } from "@douyinfe/semi-ui";
-import { apiClient } from "@/lib/api/client";
+import { splitDeliveryIssues } from "@/lib/api/mailResults";
+import { sendMailJob } from "@/lib/api/mailJobs";
 import type { DashboardFilters } from "../types";
 
 export function OverdueEmailDialog({ scope, records, filters, onClose }: {
   scope: "incomplete" | "overdue"; records: string[]; filters: DashboardFilters; onClose: () => void;
 }) {
+  const active = useMountedRef();
   const [manual, setManual] = useState("");
   const [error, setError] = useState("");
   const [failures, setFailures] = useState<{ email: string; reason: string }[]>([]);
@@ -24,19 +27,24 @@ export function OverdueEmailDialog({ scope, records, filters, onClose }: {
     setError("");
     setFailures([]);
     try {
-      const failed = await apiClient.post<{ email: string; reason: string }[]>(`/management/dashboard/${scope}/email`, { ...filters, records, recipients }, { timeout: 0 });
-      if (!failed.length) { Toast.success("发送成功"); onClose(); }
+      const issues = await sendMailJob<{ email: string; reason: string; uncertain: boolean }[]>({ kind: "FORWARD", scope, selection: { ...filters, records, recipients } },
+        rows => !active.current && rows.length > 0);
+      const { retry, unknown } = splitDeliveryIssues(issues);
+      if (!issues.length) { Toast.success("名单发送成功"); if (active.current) onClose(); }
+      else if (!active.current) Toast.warning(`名单有 ${issues.length} 个地址需核对，使用原名单和收件地址可查看详情`);
       else {
-        setManual(failed.map(item => item.email).join("；"));
-        setFailures(failed);
-        setError(`发送成功 ${recipients.length - failed.length} 个，失败 ${failed.length} 个。已保留失败地址，可重试。`);
+        setManual(retry.map(item => item.email).join("；"));
+        setFailures(issues);
+        setError(`发送成功 ${recipients.length - issues.length} 个，失败 ${retry.length} 个。`
+          + (unknown ? `${unknown} 个结果待确认，请先核对收件情况。` : "")
+          + (retry.length ? "仅保留明确失败的地址供重试。" : ""));
       }
-    } catch (e) { setError(e instanceof Error ? e.message : "发送失败"); }
+    } catch (e) { const message = e instanceof Error ? e.message : "发送失败"; if (active.current) setError(message); else Toast.error(message); }
     finally { sending.current = false; setBusy(false); }
   }
-  return <Modal title={scope === "incomplete" ? "发送未完成人员清单" : "发送逾期需跟进人员清单"} visible onCancel={onClose} closable={!busy}
-    maskClosable={false} closeOnEsc={!busy} footer={<>
-      <Button disabled={busy} onClick={onClose}>取消</Button>
+  return <Modal title={scope === "incomplete" ? "发送未完成人员清单" : "发送逾期需跟进人员清单"} visible onCancel={onClose} closable
+    maskClosable={false} closeOnEsc footer={<>
+      <Button onClick={onClose}>{busy ? "后台发送" : "取消"}</Button>
       <Button theme="solid" loading={busy} disabled={!recipients.length || busy} onClick={send}>发送</Button>
     </>}>
     <div className="space-y-4">

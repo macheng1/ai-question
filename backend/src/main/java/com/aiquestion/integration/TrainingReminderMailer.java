@@ -4,6 +4,8 @@ import com.aiquestion.common.*;
 import jakarta.mail.internet.InternetAddress;
 import java.net.URI;
 import java.util.List;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mail.SimpleMailMessage;
@@ -14,20 +16,18 @@ import org.springframework.stereotype.Component;
 @Component
 public class TrainingReminderMailer {
   private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(TrainingReminderMailer.class);
-  public record Failure(String email, String reason) {}
+  public record Failure(String email, String reason, boolean uncertain) {}
 
   private final ObjectProvider<JavaMailSender> senders;
-  private final String host, from, publicUrl;
+  private final String host, from;
 
   public TrainingReminderMailer(
       ObjectProvider<JavaMailSender> senders,
       @Value("${spring.mail.host:}") String host,
-      @Value("${app.reminder.from:}") String from,
-      @Value("${app.reminder.public-url:}") String publicUrl) {
+      @Value("${app.reminder.from:}") String from) {
     this.senders = senders;
     this.host = host;
     this.from = from;
-    this.publicUrl = publicUrl;
   }
 
   @jakarta.annotation.PostConstruct
@@ -59,24 +59,77 @@ public class TrainingReminderMailer {
     }
   }
 
-  public boolean configured() {
+  private static URI validUrl(String value, boolean referer) {
+    if (value == null || value.isBlank()) return null;
     try {
-      var uri = URI.create(publicUrl);
-      return !host.isBlank()
-          && validEmail(from)
-          && senders.getIfAvailable() != null
-          && List.of("http", "https").contains(uri.getScheme())
-          && uri.getHost() != null
-          && uri.getQuery() == null
-          && uri.getFragment() == null;
-    } catch (IllegalArgumentException | NullPointerException e) {
-      return false;
+      URI uri = URI.create(value.trim());
+      if (!("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()))
+          || uri.getHost() == null || uri.getRawUserInfo() != null || uri.getPort() == 0
+          || uri.getPort() > 65535 || uri.getRawAuthority().endsWith(":")) return null;
+      if (!referer && (uri.getRawQuery() != null || uri.getRawFragment() != null)) return null;
+      return uri;
+    } catch (IllegalArgumentException e) {
+      return null;
     }
   }
 
-  public void requireConfigured() {
+  private static String origin(URI uri) {
+    String scheme = uri.getScheme().toLowerCase(java.util.Locale.ROOT);
+    int port = uri.getPort();
+    boolean standard = port == -1 || port == ("https".equals(scheme) ? 443 : 80);
+    return scheme + "://" + uri.getHost().toLowerCase(java.util.Locale.ROOT) + (standard ? "" : ":" + port);
+  }
+
+  // Next.js 转发时 Host 可能已改为内网地址。优先核对浏览器提供的两个来源。
+  private String platformUrl() {
+    if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes) {
+      var request = attributes.getRequest();
+      String source = request.getHeader("Origin");
+      String ref = request.getHeader("Referer");
+      URI site = validUrl(source == null ? ref : source, source == null);
+      String fetchSite = request.getHeader("Sec-Fetch-Site");
+      if (site != null && (source == null || site.getRawPath().isEmpty() || site.getRawPath().equals("/"))
+          && (fetchSite == null || "same-origin".equals(fetchSite))) {
+        String base = origin(site);
+        if (source != null && ref != null) {
+          URI page = validUrl(ref, true);
+          if (page != null && base.equals(origin(page))) return base;
+        } else {
+          String host = request.getHeader("X-Forwarded-Host");
+          if (host == null) host = request.getHeader("Host");
+          if (site.getRawAuthority().equalsIgnoreCase(host)) return base;
+        }
+      }
+    }
+    throw new BusinessException(ErrorCode.BAD_REQUEST, "无法确认培训链接地址，请从平台页面重新发送");
+  }
+
+  public boolean configured() {
+    return !host.isBlank() && validEmail(from) && senders.getIfAvailable() != null;
+  }
+
+  public String requireConfigured() {
     if (!configured())
-      throw new BusinessException(ErrorCode.BAD_REQUEST, "邮件服务未配置完整，请配置发件邮箱和平台访问地址");
+      throw new BusinessException(ErrorCode.BAD_REQUEST, "邮件服务未配置完整，请配置发件邮箱");
+    return batch.get() == null ? platformUrl() : batch.get().origin;
+  }
+
+  private final ThreadLocal<MailBatch> batch = new ThreadLocal<>();
+
+  public <T> T inBatch(String origin, Runnable beforeSend, java.util.concurrent.Callable<T> work) throws Exception {
+    if (!(senders.getIfAvailable() instanceof org.springframework.mail.javamail.JavaMailSenderImpl smtp))
+      throw new BusinessException(ErrorCode.BAD_REQUEST, "请检查 SMTP 发件服务配置");
+    try (var connection = new MailBatch(origin, smtp, beforeSend)) {
+      batch.set(connection);
+      return work.call();
+    } finally {
+      batch.remove();
+    }
+  }
+
+  private void submit(SimpleMailMessage message) {
+    if (batch.get() == null) senders.getObject().send(message);
+    else batch.get().send(message);
   }
 
   /** 每个收件人单独发送，返回发送失败的地址，供管理端定向重试。 */
@@ -113,10 +166,11 @@ public class TrainingReminderMailer {
         helper.setText("您好，附件为培训管理员选送的" + title + "，共 " + rows + " 条培训记录。请查看附件中的培训名称和" + detail + "。");
         helper.addAttachment(filename, new org.springframework.core.io.ByteArrayResource(workbook),
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-        sender.send(message);
+        if (batch.get() == null) sender.send(message);
+        else batch.get().send(message);
         success("roster", address, started);
       } catch (jakarta.mail.MessagingException | org.springframework.mail.MailException e) {
-        failed.add(new Failure(address, failure("roster", address, started, e)));
+        failed.add(failure("roster", address, started, e));
       }
     }
     return failed;
@@ -137,43 +191,41 @@ public class TrainingReminderMailer {
     senders.getObject().send(message);
   }
 
-  public String sendLearnerOverdue(String email, List<java.util.Map<String,Object>> rows) {
-    requireConfigured();
+  public Failure sendLearnerOverdue(String email, List<java.util.Map<String,Object>> rows) {
+    return sendLearnerReminder(email, rows, true);
+  }
+
+  public Failure sendLearnerIncomplete(String email, List<java.util.Map<String,Object>> rows) {
+    return sendLearnerReminder(email, rows, false);
+  }
+
+  private Failure sendLearnerReminder(String email, List<java.util.Map<String,Object>> rows, boolean overdue) {
+    String baseUrl = requireConfigured();
     var message = new SimpleMailMessage();
     message.setFrom(from);
     message.setTo(email);
-    message.setSubject("【e-learning】培训逾期提醒");
-    var body = new StringBuilder().append(rows.get(0).get("name")).append("，您好：\n以下是您尚未完成的逾期事项：\n");
+    message.setSubject(overdue ? "【e-learning】培训逾期提醒" : "【e-learning】培训学习提醒");
+    var body = new StringBuilder().append(rows.get(0).get("name")).append(overdue
+        ? "，您好：\n以下是您尚未完成的逾期事项：\n"
+        : "，您好！\n\n您还有以下培训尚未完成，请查看培训详情，并按要求完成学习及相关考试。\n");
     for (var row : rows) {
-      body.append("\n").append(row.get("trainingName")).append("：");
-      if (row.get("overdueReasons") instanceof List<?> reasons)
-        body.append(String.join("、", reasons.stream().map(String::valueOf).toList()));
-      body.append("\n").append(publicUrl.replaceAll("/+$", "")).append("/training/").append(row.get("trainingId")).append("\n");
+      body.append("\n").append(row.get("trainingName"));
+      if (overdue) {
+        body.append("：");
+        if (row.get("overdueReasons") instanceof List<?> reasons)
+          body.append(String.join("、", reasons.stream().map(String::valueOf).toList()));
+      }
+      body.append("\n").append(baseUrl).append("/training/").append(row.get("trainingId")).append("\n");
     }
-    message.setText(body.append("\n如需继续学习或考试，请联系培训管理员。").toString());
+    message.setText(body.append(overdue ? "\n如需继续学习或考试，请联系培训管理员。"
+        : "\n如培训已结束或您无法继续学习，请联系培训管理员。").toString());
     return deliverLearner(message, email, rows.size());
   }
 
-  public String sendLearnerIncomplete(String email, List<java.util.Map<String,Object>> rows) {
-    requireConfigured();
-    var message = new SimpleMailMessage();
-    message.setFrom(from);
-    message.setTo(email);
-    message.setSubject("【e-learning】培训学习提醒");
-    var body = new StringBuilder().append(rows.get(0).get("name"))
-        .append("，您好！\n\n您还有以下培训尚未完成，请查看培训详情，并按要求完成学习及相关考试。\n");
-    for (var row : rows) {
-      body.append("\n").append(row.get("trainingName")).append("\n")
-          .append(publicUrl.replaceAll("/+$", "")).append("/training/").append(row.get("trainingId")).append("\n");
-    }
-    message.setText(body.append("\n如培训已结束或您无法继续学习，请联系培训管理员。").toString());
-    return deliverLearner(message, email, rows.size());
-  }
-
-  private String deliverLearner(SimpleMailMessage message, String email, int count) {
+  private Failure deliverLearner(SimpleMailMessage message, String email, int count) {
     long started = start("learner", email, count, 0);
     try {
-      senders.getObject().send(message);
+      submit(message);
       success("learner", email, started);
       return null;
     } catch (org.springframework.mail.MailException e) {
@@ -189,7 +241,7 @@ public class TrainingReminderMailer {
       List<String> reasons,
       String trainingEnd,
       String examEnd) {
-    requireConfigured();
+    String baseUrl = requireConfigured();
     var message = new SimpleMailMessage();
     message.setFrom(from);
     message.setTo(email);
@@ -205,7 +257,7 @@ public class TrainingReminderMailer {
             + "\n考试结束时间："
             + examEnd
             + "\n\n查看培训详情与回看材料：\n"
-            + publicUrl.replaceAll("/+$", "")
+            + baseUrl
             + "/training/"
             + trainingId
             + "\n\n培训结束后可回看材料，不再记录学习进度或参加考试。如需继续学习或考试，请联系培训管理员。"
@@ -213,7 +265,7 @@ public class TrainingReminderMailer {
             + "\n\ne-learning 企业培训与考试平台");
     long started = start("training", email, 1, 0);
     try {
-      senders.getObject().send(message);
+      submit(message);
       success("training", email, started);
     } catch (org.springframework.mail.MailException e) {
       failure("training", email, started, e);
@@ -230,13 +282,14 @@ public class TrainingReminderMailer {
     log.info("mail event=send action={} recipient={} result=accepted elapsedMs={}", action, masked(email), (System.nanoTime() - started) / 1_000_000);
   }
 
-  private String failure(String action, String email, long started, Exception error) {
+  private Failure failure(String action, String email, long started, Exception error) {
     String reason = MailFailureDetails.describe(error);
-    log.error("mail event=send action={} recipient={} result=failed elapsedMs={} reason={} causes={} locations={}",
-        action, masked(email), (System.nanoTime() - started) / 1_000_000, reason,
+    boolean uncertain = MailFailureDetails.uncertain(error);
+    log.error("mail event=send action={} recipient={} result={} elapsedMs={} reason={} causes={} locations={}",
+        action, masked(email), uncertain ? "unknown" : "failed", (System.nanoTime() - started) / 1_000_000, reason,
         MailFailureDetails.causes(error).stream().map(e -> e.getClass().getName()).toList(),
         MailFailureDetails.causes(error).stream().map(e -> java.util.Arrays.stream(e.getStackTrace()).limit(8).toList()).toList());
-    return reason;
+    return new Failure(email, reason, uncertain);
   }
 
   private static String masked(String email) {

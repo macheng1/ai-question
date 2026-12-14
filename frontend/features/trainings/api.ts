@@ -1,3 +1,4 @@
+import { mailRequestId, sendMailJob } from "@/lib/api/mailJobs";
 import { apiClient } from "@/lib/api/client";
 export type SurveyQuestion = {
   id: string;
@@ -86,9 +87,10 @@ export const createSurveyQuestion = (type: SurveyQuestion["type"]) =>
 
 export type ReminderRecipient = { employeeId: number; name: string; department: string; email: string; reasons: string[]; selectable: boolean; lastSentAt: string | null };
 export type ReminderPreview = { requestId: string; trainingEndAt: string | null; examEndAt: string | null; mailConfigured: boolean; recipients: ReminderRecipient[] };
-export type ReminderResult = { employeeId: number; name: string; status: "SENT" | "FAILED" | "SKIPPED"; message: string };
+export type ReminderResult = { employeeId: number; name: string; status: "SENT" | "FAILED" | "UNKNOWN" | "SKIPPED"; message: string };
 export const getReminderPreview = (id: number) => apiClient.get<ReminderPreview>(`/management/trainings/${id}/reminders`);
-export const sendReminders = (id: number, requestId: string, employeeIds: number[]) => apiClient.post<ReminderResult[]>(`/management/trainings/${id}/reminders`, { requestId, employeeIds }, { timeout: 900000 });
+export const sendReminders = (id: number, employeeIds: number[], keepResult?: (rows: ReminderResult[]) => boolean) =>
+  sendMailJob<ReminderResult[]>({ kind: "TRAINING", trainingId: id, reminder: { requestId: mailRequestId(), employeeIds } }, keepResult);
 
 export const copyTraining = (id: number, sourceVersion: number, training: SaveTraining) => apiClient.post<Training>(`/management/trainings/${id}/copy`, { sourceVersion, training }, { timeout: 900000 });
 

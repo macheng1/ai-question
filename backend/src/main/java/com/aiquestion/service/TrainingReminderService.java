@@ -108,7 +108,7 @@ public class TrainingReminderService {
                 status = "SENT";
                 message = "邮件服务已接收";
             } catch (org.springframework.mail.MailException e) {
-                status = "FAILED";
+                status = com.aiquestion.integration.MailFailureDetails.uncertain(e) ? "UNKNOWN" : "FAILED";
                 message = com.aiquestion.integration.MailFailureDetails.describe(e);
             } catch (RuntimeException e) {
                 status = "FAILED";

@@ -16,7 +16,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 class DashboardRosterTest {
   private final DashboardService dashboard = mock(DashboardService.class);
   private final TrainingReminderMailer mailer = mock(TrainingReminderMailer.class);
-  private final OverdueRosterController controller = new OverdueRosterController(dashboard, mailer);
+  private final OverdueRosterController controller = new OverdueRosterController(new com.aiquestion.service.RosterMailService(dashboard, mailer));
   private final org.springframework.test.web.servlet.MockMvc mvc = MockMvcBuilders.standaloneSetup(controller)
       .defaultRequest(get("/").requestAttr("managementUserId", 4L)).build();
 
@@ -28,7 +28,7 @@ class DashboardRosterTest {
     var rows = List.of(row(1,7),row(2,7),row(1,8),row(1,9));
     when(dashboard.exportRoster(4,null,null,null,null,null,5L,null,"ALL",null)).thenReturn(rows);
     when(dashboard.learnerEmails(4,Set.of(7L,8L,9L))).thenReturn(Map.of(7L,"a@example.com",9L,"b@example.com"));
-    when(mailer.sendLearnerIncomplete(eq("b@example.com"), anyList())).thenReturn("超时");
+    when(mailer.sendLearnerIncomplete(eq("b@example.com"), anyList())).thenReturn(new TrainingReminderMailer.Failure("b@example.com","拒收",false));
     mvc.perform(get("/management/dashboard/incomplete/keys").param("departmentId","5"))
         .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(4));
     mvc.perform(post("/management/dashboard/incomplete/notify").contentType(MediaType.APPLICATION_JSON)
@@ -39,6 +39,16 @@ class DashboardRosterTest {
         .andExpect(jsonPath("$.data.unsentKeys",org.hamcrest.Matchers.containsInAnyOrder("1-8","1-9")));
     verify(mailer).sendLearnerIncomplete("a@example.com",rows.subList(0,2));
     verify(mailer,never()).sendLearnerOverdue(anyString(),anyList());
+  }
+
+  @Test void timeoutIsNotSelectedForRetry() throws Exception {
+    when(dashboard.exportRoster(4,null,null,null,null,null,null,null,"ALL",null)).thenReturn(List.of(row(1,7)));
+    when(dashboard.learnerEmails(4,Set.of(7L))).thenReturn(Map.of(7L,"a@example.com"));
+    when(mailer.sendLearnerIncomplete(anyString(),anyList())).thenReturn(new TrainingReminderMailer.Failure("a@example.com","待确认",true));
+    mvc.perform(post("/management/dashboard/incomplete/notify").contentType(MediaType.APPLICATION_JSON)
+        .content("{\"records\":[\"1-7\"]}")).andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.unknown").value(1)).andExpect(jsonPath("$.data.failed").value(0))
+        .andExpect(jsonPath("$.data.sent").value(0)).andExpect(jsonPath("$.data.unsentKeys").isEmpty());
   }
 
   @Test void staleSelectionCannotSend() {

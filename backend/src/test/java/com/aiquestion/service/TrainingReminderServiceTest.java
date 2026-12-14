@@ -37,6 +37,20 @@ class TrainingReminderServiceTest {
     verifyNoInteractions(mailer);
   }
 
+  @Test void timeoutPersistsUnknownInsteadOfFailed() {
+    var repo = mock(TrainingReminderRepository.class);
+    var mailer = mock(TrainingReminderMailer.class);
+    var service = new TrainingReminderService(repo, mock(TrainingService.class), mock(TrainingLogService.class), mailer);
+    when(repo.findTrainingDeadline(18L)).thenReturn(List.of(Map.of("name","礼仪","end_at",java.time.LocalDateTime.of(2020,1,1,0,0))));
+    when(repo.findReminderCandidates(18L,4L,7L)).thenReturn(List.of(Map.of("id",7L,"name","学员","email","a@example.org")));
+    doThrow(new org.springframework.mail.MailSendException("timeout",new java.net.SocketTimeoutException()))
+        .when(mailer).send(anyString(),anyString(),eq(18L),anyString(),anyList(),anyString(),anyString());
+    var id = UUID.randomUUID().toString();
+    var results = service.send(18,4,new TrainingReminderService.SendRequest(id,List.of(7L)));
+    assertEquals("UNKNOWN",results.get(0).status());
+    verify(repo).updateDelivery(eq("UNKNOWN"),contains("待确认"),eq("UNKNOWN"),eq(18L),eq(7L),eq(id));
+  }
+
   @Test
   void rejectsMissingMalformedAndHeaderInjectedEmails() {
     assertFalse(TrainingReminderMailer.validEmail(null));
