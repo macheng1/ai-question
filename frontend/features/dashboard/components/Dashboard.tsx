@@ -214,7 +214,7 @@ export function Dashboard() {
         },
         {
           label: personal ? "待完成课程数" : "待完成人次",
-          tip: "统计当前筛选范围内未开始和进行中的培训，不限是否逾期。每位学员每场计一次，点击数字查看未完成人员清单。",
+          tip: "未开始和进行中的培训都计入待完成，含已逾期的培训。点击数字查看名单。",
           value: String(overview.assigned - overview.completed),
           unit: personal ? "场" : "人次",
           detail: `未开始 ${overview.notStarted} / 进行中 ${overview.inProgress}`,
