@@ -320,6 +320,8 @@ class DashboardServiceTest {
     var service = new DashboardService(repo);
     var page = service.load(1, null, null, 2L, null, null, "incomplete", "ALL", 1, 10);
     assertEquals(13, page.total());
+    assertEquals(page.total(), page.overview().assigned() - page.overview().completed());
+    assertEquals(page.total(), page.overview().notStarted() + page.overview().inProgress());
     assertEquals("NOT_STARTED", page.rows().get(0).get("status"));
     var logs = service.exportLogs(1, null, null, 2L, null, null, "ALL");
     assertTrue(logs.stream().noneMatch(row -> Long.valueOf(5).equals(row.get("employeeId"))));

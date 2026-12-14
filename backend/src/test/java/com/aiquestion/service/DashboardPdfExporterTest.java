@@ -20,6 +20,9 @@ class DashboardPdfExporterTest {
     try (var pdf=Loader.loadPDF(bytes)) {
       String text = new PDFTextStripper().getText(pdf);
       assertTrue(text.contains("个人培训报告"));
+      assertTrue(text.contains("待完成课程数"));
+      assertTrue(text.contains("170 场"));
+      assertFalse(text.contains("逾期需跟进"));
       assertTrue(text.contains("25小时1分30秒"));
       assertTrue(text.contains("培训85"));
       assertTrue(text.contains("统计口径"));
@@ -38,6 +41,9 @@ class DashboardPdfExporterTest {
       assertTrue(text.contains("暂无"));
       assertFalse(text.contains("NaN"));
       assertTrue(text.contains("企业培训报告"));
+      assertTrue(text.contains("待完成人次"));
+      assertTrue(text.contains("0 人次"));
+      assertFalse(text.contains("逾期需跟进"));
     }
     Files.createDirectories(Path.of("target/report-preview"));
     Files.write(Path.of("target/report-preview/empty.pdf"),bytes);

@@ -39,4 +39,18 @@ class TrainingReminderMailerTest {
     assertTrue(mailer.sendLearnerOverdue("a@example.com", rows).contains("超时"));
     assertNull(mailer.sendLearnerOverdue("a@example.com", rows));
   }
+
+  @Test void incompleteReminderUsesNeutralCopyAndPersonalTrainingLinks() {
+    var sender = mock(JavaMailSender.class);
+    assertNull(mailer(sender).sendLearnerIncomplete("a@example.com", List.of(
+        Map.of("name","小李","trainingId",1,"trainingName","培训甲","overdueReasons",List.of("考试逾期")),
+        Map.of("name","小李","trainingId",2,"trainingName","培训乙"))));
+    var captured = org.mockito.ArgumentCaptor.forClass(SimpleMailMessage.class);
+    verify(sender).send(captured.capture());
+    var mail = captured.getValue();
+    assertArrayEquals(new String[]{"a@example.com"}, mail.getTo());
+    assertFalse((mail.getSubject()+mail.getText()).contains("逾期"));
+    assertTrue(mail.getText().contains("https://example.com/training/1"));
+    assertTrue(mail.getText().contains("https://example.com/training/2"));
+  }
 }

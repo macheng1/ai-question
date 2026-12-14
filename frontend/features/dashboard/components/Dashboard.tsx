@@ -22,7 +22,7 @@ import {
   IconTickCircle,
   IconClock,
   IconCheckList,
-  IconAlertTriangle,
+  IconHourglass,
   IconRefresh,
 } from "@douyinfe/semi-icons";
 import { getDashboard, getDashboardOptions, exportDashboardReport } from "../api";
@@ -37,6 +37,7 @@ import { trainingCategories } from "@/features/trainings/api";
 import { StudyHoursChart } from "./StudyHoursChart";
 import { DashboardCharts } from "./DashboardCharts";
 import { dashboardTabs, type DashboardView } from "../navigation";
+import { reportFilters } from "../report";
 import { DashboardDetails } from "./DashboardDetails";
 import { TrainingDetailsModal } from "./TrainingDetailsModal";
 
@@ -60,6 +61,9 @@ export function Dashboard() {
   const [view, setView] = useState<DashboardView>("overview");
   const [query, setQuery] = useState<DashboardQuery>(initialQuery);
   const [data, setData] = useState<DashboardData>();
+  // 翻页时保留清单勾选，切换筛选范围时重新挂载。
+  const rosterKey = JSON.stringify([query.tab, query.status, reportFilters(query)]);
+  const [loadedKey, setLoadedKey] = useState("");
   const [learnerHours, setLearnerHours] = useState<DashboardData>();
   const [hoursPage, setHoursPage] = useState(1);
   const [error, setError] = useState("");
@@ -110,6 +114,7 @@ export function Dashboard() {
     ]).then(([value, hours]) => {
         if (active) {
           setData(value);
+          setLoadedKey(rosterKey);
           setLearnerHours(hours);
         }
       })
@@ -125,7 +130,7 @@ export function Dashboard() {
     return () => {
       active = false;
     };
-  }, [query, refresh, view, hoursPage]);
+  }, [query, refresh, view, hoursPage, rosterKey]);
   const change = (value: Partial<DashboardQuery>) => {
     if (value.tab === "learners") {
       setDetailQuery({ ...query, ...value, tab: "learners", page: 1 });
@@ -208,13 +213,13 @@ export function Dashboard() {
           icon: <IconCheckList />,
         },
         {
-          label: personal ? "逾期需跟进率" : "逾期需跟进",
-          tip: "超过培训截止时间仍未学完（含未开始），或超过考试截止时间仍未通过，每人每场只计一次。待批阅不算考试逾期。逾期需跟进率 = 逾期需跟进课程数 ÷ 应完成课程数。",
-          value: personal ? (overview.assigned ? `${Math.round(overview.overdue / overview.assigned * 1000) / 10}%` : "—") : String(overview.overdue),
-          unit: personal ? "" : "人次",
-          detail: personal ? `逾期需跟进 ${overview.overdue} / 应完成 ${overview.assigned}` : "培训 / 考试逾期去重",
-          icon: <IconAlertTriangle />,
-          action: () => status("OVERDUE"),
+          label: personal ? "待完成课程数" : "待完成人次",
+          tip: "统计当前筛选范围内未开始和进行中的培训，不限是否逾期。每位学员每场计一次，点击数字查看未完成人员清单。",
+          value: String(overview.assigned - overview.completed),
+          unit: personal ? "场" : "人次",
+          detail: `未开始 ${overview.notStarted} / 进行中 ${overview.inProgress}`,
+          icon: <IconHourglass />,
+          action: () => selectView("incomplete"),
           warning: true,
         },
       ]
@@ -438,7 +443,7 @@ export function Dashboard() {
           <Button onClick={() => setRefresh((value) => value + 1)}>重试</Button>
         </Banner>
       )}
-      {loading ? (
+      {loading && !(view === "incomplete" && loadedKey === rosterKey && data) ? (
         <Skeleton
           loading
           placeholder={
@@ -510,7 +515,7 @@ export function Dashboard() {
               {learnerHours && <StudyHoursChart totalHours={Math.max(data.overview.studiedHours, learnerHours.overview.studiedHours)} data={learnerHours} title="学员有效学时" tip="按学员统计，合计该学员在各场培训中看视频和阅读材料的有效时长。" onPageChange={setHoursPage} />}
             </div>
           ) : (
-            <DashboardDetails data={data} query={query} loading={loading} onChange={change} onTraining={training} />
+            <DashboardDetails key={rosterKey} data={data} query={query} loading={loading} onChange={change} onTraining={training} />
           )}
         </>
       ) : !error ? (

@@ -80,7 +80,11 @@ export function DashboardDetails({
   const compact = useCompactViewport();
   const [exporting, setExporting] = useState(false);
   const overdueList = query.tab === "learners" && query.status === "OVERDUE";
+  const incomplete = query.tab === "incomplete";
+  const selectable = overdueList || incomplete;
+  const scope = incomplete ? "incomplete" : "overdue";
   const [selected, setSelected] = useState<string[]>([]);
+  const learnerCount = new Set(selected.map(key => key.split("-")[1])).size;
   const [selecting, setSelecting] = useState(false);
   const [emailOpen, setEmailOpen] = useState(false);
   const filters = reportFilters(query);
@@ -91,7 +95,7 @@ export function DashboardDetails({
     setNotifying(true);
     try {
       const result = await apiClient.post<{ sent: number; missingEmail: number; failed: number; unsentKeys: string[]; failures: { employeeId: number; name: string; reason: string }[] }>(
-        "/management/dashboard/overdue/notify", { ...filters, records: selected }, { timeout: 0 });
+        `/management/dashboard/${scope}/notify`, { ...filters, records: selected }, { timeout: 0 });
       setSelected(result.unsentKeys);
       setNotifyFailures(result.failures);
       if (!result.unsentKeys.length) Toast.success(`发送成功，已通知 ${result.sent} 名学员`);
@@ -99,10 +103,10 @@ export function DashboardDetails({
     } catch (e) { Toast.error(e instanceof Error ? e.message : "发送失败"); }
     finally { setNotifying(false); }
   }
-  async function selectAllOverdue() {
+  async function selectAllRecords() {
     setSelecting(true);
     try {
-      setSelected(await apiClient.get<string[]>("/management/dashboard/overdue/keys", filters));
+      setSelected(await apiClient.get<string[]>(`/management/dashboard/${scope}/keys`, filters));
     } catch (e) { Toast.error(e instanceof Error ? e.message : "获取名单失败"); }
     finally { setSelecting(false); }
   }
@@ -157,13 +161,12 @@ export function DashboardDetails({
             render: (_, row) => formatStudyDuration(row.studiedHours),
           },
           {
-            title: summaryHeader("逾期需跟进", "超过培训截止时间仍未学完（含未开始），或超过考试截止时间仍未通过，每人只计一次。待批阅不算考试逾期。"),
-            width: 120,
-            render: (_, row) => (
-              <Tag color={row.overdue ? "orange" : "grey"}>
-                {Number(row.overdue)} 人次
-              </Tag>
-            ),
+            title: summaryHeader("待完成人次", "本场培训中未开始和进行中的学员人数，不限是否逾期。"),
+            width: 130,
+            render: (_, row) => {
+              const pending = Number(row.assigned) - Number(row.completed);
+              return <Tag color={pending ? "orange" : "grey"}>{pending} 人次</Tag>;
+            },
           },
           {
             title: "操作",
@@ -344,10 +347,11 @@ export function DashboardDetails({
           </span>
         </div>
         <Space wrap>
-        {overdueList && <>
-          <Button loading={selecting} disabled={loading || notifying || selecting || !data.total} onClick={selectAllOverdue}>选择全部 {data.total} 条</Button>
+        {incomplete && selected.length > 0 && <span className="text-xs text-slate-500">已选 {selected.length} 条，按学员合并发送邮件</span>}
+        {selectable && <>
+          <Button loading={selecting} disabled={loading || notifying || selecting || !data.total} onClick={selectAllRecords}>选择全部 {data.total} 条</Button>
           {selected.length > 0 && <Button disabled={selecting || notifying} onClick={() => setSelected([])}>清空选择</Button>}
-          <Button theme="solid" loading={notifying} disabled={!selected.length || loading || notifying || selecting} onClick={notifyLearners}>通知学员（{selected.length}）</Button>
+          <Button theme="solid" loading={notifying} disabled={!selected.length || loading || notifying || selecting} onClick={notifyLearners}>通知学员（{incomplete ? learnerCount : selected.length}）</Button>
           <Button disabled={!selected.length || loading || notifying || selecting} onClick={() => setEmailOpen(true)}>转发名单</Button>
         </>}
         {(query.tab === "logs" || query.tab === "incomplete") && (
@@ -376,7 +380,7 @@ export function DashboardDetails({
       </div>
       <Table<DashboardRow>
         className="[&_.semi-table-pagination-outer]:!m-0 [&_.semi-table-pagination-outer]:flex-wrap [&_.semi-table-pagination-outer]:gap-3 [&_.semi-table-pagination-outer]:!px-4 [&_.semi-table-pagination-outer]:!py-4"
-        columns={overdueList ? [{
+        columns={selectable ? [{
           title: "选择", width: 64, render: (_: unknown, row: DashboardRow) => {
             const key = row.trainingId + "-" + row.employeeId;
             return <Checkbox aria-label={`选择 ${row.name} · ${row.trainingName}`} disabled={loading || notifying || selecting}
@@ -393,7 +397,7 @@ export function DashboardDetails({
         scroll={{
           x: `max(100%, ${columns.reduce(
             (sum, column) => sum + Number(column.width || 100),
-            0,
+            selectable ? 64 : 0,
           )}px)`,
         }}
         pagination={{
@@ -415,7 +419,7 @@ export function DashboardDetails({
           <p className="m-0">未完成人员清单包含已分配培训的未开始和进行中学员。</p>
         </div>
       )}
-      {overdueList && emailOpen && <OverdueEmailDialog records={selected} filters={filters} onClose={() => setEmailOpen(false)} />}
+      {selectable && emailOpen && <OverdueEmailDialog scope={scope} records={selected} filters={filters} onClose={() => setEmailOpen(false)} />}
     </Card>
   );
 }

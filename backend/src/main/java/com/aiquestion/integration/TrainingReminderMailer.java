@@ -81,6 +81,14 @@ public class TrainingReminderMailer {
 
   /** 每个收件人单独发送，返回发送失败的地址，供管理端定向重试。 */
   public List<Failure> sendOverdueRoster(List<String> recipients, byte[] workbook, int rows) {
+    return sendRoster(recipients, workbook, rows, "逾期需跟进人员清单", "逾期情况");
+  }
+
+  public List<Failure> sendIncompleteRoster(List<String> recipients, byte[] workbook, int rows) {
+    return sendRoster(recipients, workbook, rows, "未完成人员清单", "学习进度");
+  }
+
+  private List<Failure> sendRoster(List<String> recipients, byte[] workbook, int rows, String title, String detail) {
     if (recipients == null || recipients.isEmpty())
       throw new BusinessException(ErrorCode.BAD_REQUEST, "请至少选择一个收件邮箱");
     var addresses = new java.util.TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
@@ -93,7 +101,7 @@ public class TrainingReminderMailer {
     if (sender == null || host.isBlank() || !validEmail(from))
       throw new BusinessException(ErrorCode.BAD_REQUEST, "请先配置发件邮箱");
     var failed = new java.util.ArrayList<Failure>();
-    String filename = "逾期需跟进人员清单_" + java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")) + ".xlsx";
+    String filename = title + "_" + java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")) + ".xlsx";
     for (String address : addresses) {
       long started = start("roster", address, rows, workbook.length);
       try {
@@ -101,8 +109,8 @@ public class TrainingReminderMailer {
         var helper = new org.springframework.mail.javamail.MimeMessageHelper(message, true, "UTF-8");
         helper.setFrom(from);
         helper.setTo(address);
-        helper.setSubject("【e-learning】逾期需跟进人员清单");
-        helper.setText("您好，附件为培训管理员选送的逾期需跟进人员清单，共 " + rows + " 条培训记录。请查看附件中的培训名称和逾期情况。");
+        helper.setSubject("【e-learning】" + title);
+        helper.setText("您好，附件为培训管理员选送的" + title + "，共 " + rows + " 条培训记录。请查看附件中的培训名称和" + detail + "。");
         helper.addAttachment(filename, new org.springframework.core.io.ByteArrayResource(workbook),
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
         sender.send(message);
@@ -143,7 +151,27 @@ public class TrainingReminderMailer {
       body.append("\n").append(publicUrl.replaceAll("/+$", "")).append("/training/").append(row.get("trainingId")).append("\n");
     }
     message.setText(body.append("\n如需继续学习或考试，请联系培训管理员。").toString());
-    long started = start("learner", email, rows.size(), 0);
+    return deliverLearner(message, email, rows.size());
+  }
+
+  public String sendLearnerIncomplete(String email, List<java.util.Map<String,Object>> rows) {
+    requireConfigured();
+    var message = new SimpleMailMessage();
+    message.setFrom(from);
+    message.setTo(email);
+    message.setSubject("【e-learning】培训学习提醒");
+    var body = new StringBuilder().append(rows.get(0).get("name"))
+        .append("，您好！\n\n您还有以下培训尚未完成，请查看培训详情，并按要求完成学习及相关考试。\n");
+    for (var row : rows) {
+      body.append("\n").append(row.get("trainingName")).append("\n")
+          .append(publicUrl.replaceAll("/+$", "")).append("/training/").append(row.get("trainingId")).append("\n");
+    }
+    message.setText(body.append("\n如培训已结束或您无法继续学习，请联系培训管理员。").toString());
+    return deliverLearner(message, email, rows.size());
+  }
+
+  private String deliverLearner(SimpleMailMessage message, String email, int count) {
+    long started = start("learner", email, count, 0);
     try {
       senders.getObject().send(message);
       success("learner", email, started);
