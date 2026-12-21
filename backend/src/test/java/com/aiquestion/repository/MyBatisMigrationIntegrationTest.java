@@ -92,6 +92,44 @@ class MyBatisMigrationIntegrationTest {
     authorization = "Bearer " + tokens.issue(new AccountIdentity(owner, AccountType.ADMIN, owner)).accessToken();
   }
 
+  @Test void notificationsTrackFinalizedBatchesIndependentlyOfEmployeeRows() throws Exception {
+    var path = "/management/notifications";
+    var sql = "INSERT INTO pre_onboarding_batch(enterprise_id,source_system,batch_code,status,total_count,created_count,failed_count,created_at) "
+        + "VALUES(?, 'HR', ?, ?, ?, ?, ?, '2026-12-18 09:00:00')";
+    long first = insert(sql, owner, "A", "COMPLETED", 1, 1, 0);
+    long partial = insert(sql, owner, "B", "PARTIAL", 3, 2, 1);
+    long failed = insert(sql, owner, "C", "FAILED", 2, 0, 2);
+    long pending = insert(sql, owner, "D", "PROCESSING", 1, 0, 0);
+    long other = insert(sql, -owner, "E", "COMPLETED", 1, 1, 0);
+    var page = request(get(path).param("pageSize", "2").header("Authorization", authorization), Map.of());
+    assertEquals(3, page.path("total").asInt());
+    assertEquals(3, page.path("unreadCount").asInt());
+    assertEquals(Long.toString(failed), page.at("/rows/0/id").textValue());
+    assertEquals(2, page.at("/rows/0/failed").asInt());
+    assertEquals("PARTIAL", page.at("/rows/1/status").textValue());
+    assertFalse(page.at("/rows/1/read").booleanValue());
+    for (long id : List.of(pending, other)) {
+      mvc.perform(post(path + "/" + id + "/read").header("Authorization", authorization))
+          .andExpect(status().isNotFound());
+    }
+    for (int repeat = 0; repeat < 2; repeat++) {
+      assertEquals(2, request(post(path + "/" + first + "/read").header("Authorization", authorization),
+          Map.of()).path("unreadCount").asInt());
+    }
+    var ids = request(get(path + "/unread-ids").header("Authorization", authorization), Map.of());
+    assertEquals(json.valueToTree(List.of(Long.toString(partial), Long.toString(failed))), ids);
+    var snapshot = Map.of("ids", ids);
+    assertEquals(0, request(post(path + "/read-all").header("Authorization", authorization),
+        snapshot).path("unreadCount").asInt());
+    jdbc.update("UPDATE pre_onboarding_batch SET status='COMPLETED' WHERE id=?", pending);
+    insert(sql, owner, "F", "COMPLETED", 1, 1, 0);
+    assertEquals(2, request(post(path + "/read-all").header("Authorization", authorization),
+        snapshot).path("unreadCount").asInt());
+    assertEquals(3, jdbc.queryForObject("SELECT COUNT(*) FROM pre_onboarding_batch_read WHERE admin_id=?", Integer.class, owner));
+    assertEquals(2, request(get(path + "/unread-count").header("Authorization", authorization),
+        Map.of()).path("unreadCount").asInt());
+  }
+
   @Test void correctionPreviewChecksVersionAndExpiryAndConfirmationIsIdempotent() throws Exception {
     long id = createTraining(null, false);
     String path = "/management/maintenance/trainings/" + id + "/corrections";
@@ -738,20 +776,50 @@ class MyBatisMigrationIntegrationTest {
     return statuses;
   }
 
-  @Test void dashboardInvitationRangeOnlyIncludesCompletedBatchesWithoutDuplicatingLearners() throws Exception {
+  @Test void failedExamDetailsRespectPublicationAndBothEntryDeadlines() throws Exception {
+    long exam = createExam();
+    long training = createTraining(exam, false);
+    hrAttempt(exam, "SUBMITTED", false);
+    jdbc.update("UPDATE assessment_task SET show_result_immediately=0 WHERE id=?", exam);
+    var hidden = failedExamRow(training);
+    assertFalse(hidden.path("resultVisible").asBoolean(true));
+    assertTrue(hidden.path("examEntryOpen").asBoolean());
+    jdbc.update("UPDATE assessment_task SET show_result_immediately=1, end_at=CURRENT_TIMESTAMP(3) WHERE id=?", exam);
+    var examEnded = failedExamRow(training);
+    assertTrue(examEnded.path("resultVisible").asBoolean());
+    assertFalse(examEnded.path("examEntryOpen").asBoolean(true));
+    jdbc.update("UPDATE assessment_task SET end_at=DATE_ADD(CURRENT_TIMESTAMP(3), INTERVAL 1 DAY) WHERE id=?", exam);
+    jdbc.update("UPDATE training SET end_at=CURRENT_TIMESTAMP(3) WHERE id=?", training);
+    assertFalse(failedExamRow(training).path("examEntryOpen").asBoolean(true));
+  }
+
+  private JsonNode failedExamRow(long training) throws Exception {
+    var data = request(get("/management/dashboard").header("Authorization", authorization)
+        .param("trainingId",Long.toString(training)).param("tab","failedExams"), Map.of());
+    assertEquals(1, data.at("/overview/failedExams").asInt());
+    assertEquals(1, data.path("total").asInt());
+    return data.at("/rows/0");
+  }
+
+  @Test void dashboardInvitationRangeCountsSuccessfulItemsOnceAcrossCompletedAndPartialBatches() throws Exception {
     long training = createTraining(null, false);
     long batch = insert("INSERT INTO pre_onboarding_batch(enterprise_id,source_system,batch_code,status,created_at) VALUES(?,'HR','NEW20261210-001','COMPLETED','2026-12-10 23:59:59.999')", owner);
     for (int i = 0; i < 2; i++)
       jdbc.update("INSERT INTO pre_onboarding_batch_item(batch_id,employee_id,name,phone,result) VALUES(?,?,'测试学员',?,'UNCHANGED')", batch, employee, phone);
-    for (String tab : List.of("trainings", "learners", "learnerHours", "incomplete", "logs", "exams")) {
-      var response = mvc.perform(get("/management/dashboard").header("Authorization", authorization)
-          .param("inviteStart", "2026-12-10").param("inviteEnd", "2026-12-10").param("tab", tab))
-          .andExpect(status().isOk()).andReturn().getResponse();
-      var data = json.readTree(response.getContentAsString()).path("data").path("overview");
-      assertEquals(1, data.path("trainingCount").asInt());
-      assertEquals(1, data.path("assigned").asInt());
+    for (String batchStatus : List.of("COMPLETED", "PARTIAL")) {
+      jdbc.update("UPDATE pre_onboarding_batch SET status=? WHERE id=?", batchStatus, batch);
+      if (batchStatus.equals("PARTIAL"))
+        jdbc.update("INSERT INTO pre_onboarding_batch_item(batch_id,name,phone,result) VALUES(?,'失败学员','13000000000','FAILED')", batch);
+      for (String tab : List.of("trainings", "learners", "learnerHours", "incomplete", "logs", "exams", "failedExams")) {
+        var response = mvc.perform(get("/management/dashboard").header("Authorization", authorization)
+            .param("inviteStart", "2026-12-10").param("inviteEnd", "2026-12-10").param("tab", tab))
+            .andExpect(status().isOk()).andReturn().getResponse();
+        var data = json.readTree(response.getContentAsString()).path("data").path("overview");
+        assertEquals(1, data.path("trainingCount").asInt());
+        assertEquals(1, data.path("assigned").asInt());
+      }
     }
-    for (String batchStatus : List.of("PARTIAL", "FAILED", "PROCESSING")) {
+    for (String batchStatus : List.of("FAILED", "PROCESSING")) {
       jdbc.update("UPDATE pre_onboarding_batch SET status=? WHERE id=?", batchStatus, batch);
       var response = mvc.perform(get("/management/dashboard").header("Authorization", authorization)
           .param("inviteStart", "2026-12-10").param("inviteEnd", "2026-12-10"))
@@ -775,6 +843,52 @@ class MyBatisMigrationIntegrationTest {
         .param("inviteStart", "2026-12-10").param("inviteEnd", "2026-12-10"))
         .andExpect(status().isOk()).andReturn().getResponse();
     assertEquals(0, json.readTree(foreign.getContentAsString()).at("/data/overview/assigned").asInt());
+  }
+
+  @Test void employeeAndDashboardPushTimesUseTheLatestSuccessfulItemInsideTheSelectedDates() throws Exception {
+    long training = createTraining(null, false);
+    learning.learning(-training, "测试学员", phone);
+    var directory = "/management/employees";
+    assertTrue(request(get(directory).header("Authorization", authorization).param("includePushTime", "true"),
+        Map.of()).at("/0/pushedAt").isNull());
+    var results = List.of("CREATED", "UPDATED", "UNCHANGED", "FAILED");
+    for (int i = 0; i < results.size(); i++) {
+      long batch = insert("INSERT INTO pre_onboarding_batch(enterprise_id,source_system,batch_code,status,created_at) VALUES(?,'HR',?,?,?)",
+          owner, "repeat-" + i, i >= 2 ? "PARTIAL" : "COMPLETED",
+          List.of("2026-12-10 23:59:59.999", "2026-12-11 00:00:00.000", "2026-12-12 10:30:00.000", "2026-12-13 12:00:00.000").get(i));
+      // 即使失败明细关联了学员，也不能覆盖上一次成功推送时间。
+      jdbc.update("INSERT INTO pre_onboarding_batch_item(batch_id,employee_id,name,phone,result) VALUES(?,?,'测试学员',?,?)",
+          batch, employee, phone, results.get(i));
+    }
+    var list = request(get(directory).header("Authorization", authorization), Map.of());
+    assertEquals(1, list.size());
+    assertFalse(list.get(0).has("pushedAt"));
+    for (String day : List.of("", "2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13")) {
+      var employees = get(directory).header("Authorization", authorization).param("includePushTime", "true");
+      if (!day.isEmpty()) employees.param("inviteStart", day).param("inviteEnd", day);
+      var rows = request(employees, Map.of());
+      assertEquals(day.equals("2026-12-13") ? 0 : 1, rows.size());
+      if (!rows.isEmpty()) {
+        String code = switch (day) {
+          case "2026-12-10" -> "repeat-0";
+          case "2026-12-11" -> "repeat-1";
+          default -> "repeat-2";
+        };
+        var expected = jdbc.queryForObject("SELECT created_at FROM pre_onboarding_batch WHERE enterprise_id=? AND batch_code=?",
+            java.sql.Timestamp.class, owner, code);
+        assertEquals(expected.toInstant().toString(), rows.at("/0/pushedAt").asText());
+      }
+      for (String tab : List.of("incomplete", "logs")) {
+        var dashboard = get("/management/dashboard").header("Authorization", authorization).param("tab", tab);
+        if (!day.isEmpty()) dashboard.param("inviteStart", day).param("inviteEnd", day);
+        var data = request(dashboard, Map.of());
+        assertEquals(rows.size(), data.path("total").asInt());
+        assertEquals(rows.size(), data.at("/overview/assigned").asInt());
+        assertEquals(rows.at("/0/pushedAt"), data.at("/rows/0/pushedAt"));
+      }
+    }
+    mvc.perform(get(directory).header("Authorization", authorization)
+        .param("inviteStart", "2026-12-12").param("inviteEnd", "2026-12-10")).andExpect(status().isBadRequest());
   }
 
   @Test void dashboardLearnerFilterScopesCountsRowsOptionsAndExports() throws Exception {

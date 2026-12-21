@@ -3,19 +3,27 @@ import { Typography } from "@douyinfe/semi-ui";
 import { Card, Layout } from "@douyinfe/semi-ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import "@douyinfe/semi-ui/react19-adapter";
-import { Button, Form, Input, Modal, Table, Tag, Toast } from "@douyinfe/semi-ui";
+import { Button, DatePicker, Form, Input, Modal, Table, Tag, Toast } from "@douyinfe/semi-ui";
 import type { FormApi } from "@douyinfe/semi-ui/lib/es/form/interface";
 import { IconPlus, IconSearch } from "@douyinfe/semi-icons";
+import { StatHint } from "@/features/dashboard/components/StatHint";
+import { dateText, formatBeijingTime, pushTimeHint } from "@/lib/dateTime";
 import { maintenanceApi } from "@/features/maintenance/api";
 import { EmployeeImport } from "@/features/organization/EmployeeImport";
 import { ProfileShell } from "@/components/layout/ProfileShell";
 import { getDepartments, getEmployees, saveDepartment, saveEmployee, type Department, type Employee, type SaveDepartment, type SaveEmployee } from "@/features/organization/api";
+
+const pageSize = 10;
 
 export default function OrganizationPage() {
   const [departments, setDepartments] = useState<Department[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
   const [keyword, setKeyword] = useState("");
+  const [pushRange, setPushRange] = useState<[Date, Date]>();
+  const [page, setPage] = useState(1);
+  const [checked, setChecked] = useState<number[]>([]);
+  const requestId = useRef(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -25,11 +33,22 @@ export default function OrganizationPage() {
   const [departmentEdit, setDepartmentEdit] = useState<Department | "new" | null>(null);
   const [employeeEdit, setEmployeeEdit] = useState<Employee | "new" | null>(null);
   const load = useCallback(async () => {
-    setLoading(true); setError("");
-    try { const [d, e] = await Promise.all([getDepartments(), getEmployees()]); setDepartments(d); setEmployees(e); }
-    catch (e) { setError(e instanceof Error ? e.message : "加载失败，请重试"); }
-    finally { setLoading(false); }
-  }, []);
+    const id = ++requestId.current;
+    setLoading(true); setError(""); setChecked([]);
+    try {
+      const [d, e] = await Promise.all([getDepartments(), getEmployees({
+        includePushTime: true,
+        inviteStart: pushRange && dateText(pushRange[0]),
+        inviteEnd: pushRange && dateText(pushRange[1]),
+      })]);
+      if (id !== requestId.current) return;
+      setDepartments(d); setEmployees(e);
+    } catch (e) {
+      if (id === requestId.current) setError(e instanceof Error ? e.message : "加载失败，请重试");
+    } finally {
+      if (id === requestId.current) setLoading(false);
+    }
+  }, [pushRange]);
   useEffect(() => { void load(); }, [load]);
   const mutate = async (action: () => Promise<unknown>) => {
     if (busy.current) return;
@@ -40,8 +59,10 @@ export default function OrganizationPage() {
   };
   const toggleDepartment = (d: Department) => Modal.confirm({ title: d.status === "ACTIVE" ? "停用部门" : "恢复部门", content: d.status === "ACTIVE" ? `停用“${d.name}”后，该部门不可用于新考试。历史考试名单保持不变。` : `恢复“${d.name}”？`, onOk: () => mutate(() => saveDepartment(d.id, { name: d.name, status: d.status === "ACTIVE" ? "INACTIVE" : "ACTIVE" })) });
   const toggleEmployee = (e: Employee) => Modal.confirm({ title: e.status === "ACTIVE" ? "停用学员" : "恢复学员", content: `确认${e.status === "ACTIVE" ? "停用" : "恢复"}“${e.name}”？历史考试名单保持不变。`, onOk: () => mutate(() => saveEmployee(e.id, { name: e.name, phone: e.phone, email: e.email, jobTitle: e.jobTitle, learnerType: e.learnerType, gender: e.gender, employeeNo: e.employeeNo, remark: e.remark, departmentId: e.departmentId, status: e.status === "ACTIVE" ? "INACTIVE" : "ACTIVE" })) });
-  const visible = employees.filter(e => (selected === null || e.departmentId === selected) && [e.name, e.phone, e.email, e.employeeNo, e.jobTitle, e.departmentName].some(v => (v || "").toLowerCase().includes(keyword.trim().toLowerCase())));
-  const [checked, setChecked] = useState<number[]>([]);
+  const visible = loading ? [] : employees.filter(e => (selected === null || e.departmentId === selected) && [e.name, e.phone, e.email, e.employeeNo, e.jobTitle, e.departmentName].some(v => (v || "").toLowerCase().includes(keyword.trim().toLowerCase())));
+  const currentPage = Math.min(page, Math.max(1, Math.ceil(visible.length / pageSize)));
+  const totalEmployees = departments.reduce((sum, department) => sum + department.employeeCount, 0);
+  const resetList = () => { setPage(1); setChecked([]); };
   const [targets, setTargets] = useState<Employee[]>([]);
   const [deleteError, setDeleteError] = useState("");
   const [deleting, setDeleting] = useState(false);
@@ -52,7 +73,7 @@ export default function OrganizationPage() {
     setDeleteError("");
   };
   const openDelete = (people: Employee[]) => {
-    if (!people.length || people.length > 100 || deleteLock.current) return;
+    if (loading || !people.length || people.length > 100 || deleteLock.current) return;
     setTargets(people);
     setDeleteError("");
   };
@@ -84,23 +105,44 @@ export default function OrganizationPage() {
     {error ? <div role="alert" className="rounded-xl bg-white p-6 text-red-600">{error}<Button onClick={() => void load()}>重新加载</Button></div> : <div className="grid gap-4 lg:grid-cols-[220px_minmax(0,1fr)]">
       <Card bodyStyle={{ padding: 0 }} className="rounded-2xl border border-slate-200 bg-white"><div className="p-4">
         <div className="mb-4 flex items-center justify-between"><Typography.Title heading={2} className="!text-base !font-semibold">部门</Typography.Title><Button icon={<IconPlus />} disabled={saving || loading} onClick={() => setDepartmentEdit("new")}>新增</Button></div>
-        <Button block theme={selected === null ? "light" : "borderless"} onClick={() => { setSelected(null); setChecked([]); }}>全部学员（{employees.length}）</Button>
+        <Button block theme={selected === null ? "light" : "borderless"} onClick={() => { setSelected(null); resetList(); }}>全部学员（{totalEmployees}）</Button>
         {loading && <p className="p-4 text-sm text-slate-500">加载中…</p>}
         {!loading && !departments.length && <p className="py-6 text-sm text-slate-500">暂无部门，请先新增部门。</p>}
-        {departments.map(d => <div key={d.id} className="mt-3 border-t border-slate-100 pt-3"><Button block theme={selected === d.id ? "light" : "borderless"} style={{ height: "auto", minHeight: 44, padding: "10px 8px", textAlign: "left", justifyContent: "flex-start" }} onClick={() => { setSelected(d.id); setChecked([]); }}><span className="whitespace-normal break-words text-left leading-6">{d.name}（{d.employeeCount}）{d.status === "INACTIVE" ? " · 已停用" : ""}</span></Button><div className="flex justify-end"><Button size="small" theme="borderless" disabled={saving} onClick={() => setDepartmentEdit(d)}>重命名</Button><Button size="small" theme="borderless" disabled={saving} onClick={() => toggleDepartment(d)}>{d.status === "ACTIVE" ? "停用" : "恢复"}</Button></div></div>)}
+        {departments.map(d => <div key={d.id} className="mt-3 border-t border-slate-100 pt-3"><Button block theme={selected === d.id ? "light" : "borderless"} style={{ height: "auto", minHeight: 44, padding: "10px 8px", textAlign: "left", justifyContent: "flex-start" }} onClick={() => { setSelected(d.id); resetList(); }}><span className="whitespace-normal break-words text-left leading-6">{d.name}（{d.employeeCount}）{d.status === "INACTIVE" ? " · 已停用" : ""}</span></Button><div className="flex justify-end"><Button size="small" theme="borderless" disabled={saving} onClick={() => setDepartmentEdit(d)}>重命名</Button><Button size="small" theme="borderless" disabled={saving} onClick={() => toggleDepartment(d)}>{d.status === "ACTIVE" ? "停用" : "恢复"}</Button></div></div>)}
       </div></Card>
       <Layout.Content className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><Typography.Title heading={2} className="break-all !text-base !font-semibold">{currentDepartment?.name || "全部学员"}</Typography.Title><div className="flex gap-2"><EmployeeImport onImported={load} /><Button type="danger" disabled={saving || loading || !checked.length} onClick={() => openDelete(visible.filter(e => checked.includes(e.id)))}>批量删除{checked.length > 0 && `（${checked.length}）`}</Button><Button theme="solid" type="primary" icon={<IconPlus />} disabled={saving || loading || !activeDepartments.length} onClick={() => setEmployeeEdit("new")}>新增学员</Button></div></div>
         {!activeDepartments.length && !loading && <p className="mb-3 text-sm text-slate-500">手动新增学员前请先新增或恢复部门。通过 Excel 导入时可直接填写新部门名称。</p>}
-        <Input prefix={<IconSearch />} showClear placeholder="搜索姓名、手机号、邮箱、工号、岗位或部门" value={keyword} onChange={value => { setKeyword(value); setChecked([]); }} />
-        <div className="mt-4 overflow-x-auto"><Table<Employee> rowKey="id" loading={loading} dataSource={visible} empty={keyword ? "没有匹配的学员" : "暂无学员"} pagination={{ pageSize: 10 }} scroll={{ x: 1600 }} rowSelection={{
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="min-w-0 flex-[1_1_300px]">
+            <Input prefix={<IconSearch />} showClear placeholder="搜索姓名、手机号、邮箱、工号、岗位或部门" value={keyword} onChange={value => { setKeyword(value); resetList(); }} />
+          </div>
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-[370px]">
+            <span className="inline-flex items-center gap-1 text-sm">推送时间<StatHint label="推送时间" text={pushTimeHint} /></span>
+            <DatePicker aria-label="推送时间" type="dateRange" format="yyyy-MM-dd" showClear
+              style={{ flex: "1 1 250px", minWidth: 0 }} value={pushRange} disabled={saving || deleting}
+              onChange={value => {
+                setPushRange(Array.isArray(value) && value[0] instanceof Date && value[1] instanceof Date
+                  ? [value[0], value[1]] : undefined);
+                resetList();
+              }} />
+          </div>
+        </div>
+        <div className="mt-4 overflow-x-auto"><Table<Employee> rowKey="id" loading={loading}
+          dataSource={visible.slice((currentPage - 1) * pageSize, currentPage * pageSize)}
+          empty={keyword || pushRange ? "没有匹配的学员" : "暂无学员"}
+          pagination={{ currentPage, pageSize, total: visible.length, onPageChange: setPage }}
+          scroll={{ x: 1800 }} rowSelection={{
           selectedRowKeys: checked,
           onChange: keys => {
+            if (loading) return;
             if ((keys?.length ?? 0) > 100) { Toast.warning("每次最多选择 100 名学员"); return; }
             setChecked((keys || []).map(Number));
           },
         }} columns={[
-          { title: "姓名", dataIndex: "name", width: 100 }, { title: "学员类型", width: 100, render: (_, e) => <Tag color={e.learnerType === "EXTERNAL" ? "orange" : "blue"}>{e.learnerType === "EXTERNAL" ? "外部" : "内部"}</Tag> }, { title: "性别", width: 80, render: (_, e) => e.gender === "MALE" ? "男" : e.gender === "FEMALE" ? "女" : "—" }, { title: "工号", dataIndex: "employeeNo", width: 130, render: value => value || "—" }, { title: "手机号", dataIndex: "phone", width: 135 }, { title: "邮箱", dataIndex: "email", width: 220, render: value => <span className="break-all">{value || "—"}</span> }, { title: "部门", dataIndex: "departmentName", width: 120 }, { title: "岗位", dataIndex: "jobTitle", width: 100 },
+          { title: "姓名", dataIndex: "name", width: 100 }, { title: "学员类型", width: 100, render: (_, e) => <Tag color={e.learnerType === "EXTERNAL" ? "orange" : "blue"}>{e.learnerType === "EXTERNAL" ? "外部" : "内部"}</Tag> }, { title: "性别", width: 80, render: (_, e) => e.gender === "MALE" ? "男" : e.gender === "FEMALE" ? "女" : "—" }, { title: "工号", dataIndex: "employeeNo", width: 130, render: value => value || "—" }, { title: "手机号", dataIndex: "phone", width: 135 }, { title: "邮箱", dataIndex: "email", width: 220, render: value => <span className="break-all">{value || "—"}</span> },
+          { title: "推送时间", dataIndex: "pushedAt", width: 190, render: value => formatBeijingTime(value) },
+          { title: "部门", dataIndex: "departmentName", width: 120 }, { title: "岗位", dataIndex: "jobTitle", width: 100 },
           { title: "状态", width: 80, render: (_, e) => <Tag color={e.status === "ACTIVE" ? "green" : "grey"}>{e.status === "ACTIVE" ? "在用" : "停用"}</Tag> },
           { title: "备注", dataIndex: "remark", width: 180, render: value => <Typography.Text ellipsis={{ showTooltip: true }} style={{ maxWidth: 150 }}>{value || "—"}</Typography.Text> },
           { title: "操作", fixed: "right", width: 245, render: (_, e) => <><Button theme="borderless" disabled={saving} onClick={() => setEmployeeEdit(e)}>编辑 / 调部门</Button><Button theme="borderless" disabled={saving} onClick={() => toggleEmployee(e)}>{e.status === "ACTIVE" ? "停用" : "恢复"}</Button><Button type="danger" theme="borderless" disabled={saving || loading} onClick={() => openDelete([e])}>删除</Button></> }

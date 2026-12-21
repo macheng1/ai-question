@@ -4,8 +4,22 @@
   <select id="findDepartmentsWithEmployeeCounts" resultType="java.util.LinkedHashMap">
     SELECT d.id,d.name,d.status,(SELECT COUNT(*) FROM organization_employee e WHERE e.department_id=d.id) employeeCount FROM organization_department d WHERE d.created_by=#{ownerId} ORDER BY d.id
   </select>
+  <sql id="employeeColumns">
+    e.id,e.name,e.phone,e.email,e.employee_no employeeNo,e.data_source dataSource,e.learner_type learnerType,
+    e.gender,e.remark,e.job_title jobTitle,e.department_id departmentId,d.name departmentName,e.status
+  </sql>
   <select id="findEmployees" resultType="java.util.LinkedHashMap">
-    SELECT e.id,e.name,e.phone,e.email,e.employee_no employeeNo,e.data_source dataSource,e.learner_type learnerType,e.gender,e.remark,e.job_title jobTitle,e.department_id departmentId,d.name departmentName,e.status FROM organization_employee e JOIN organization_department d ON d.id=e.department_id WHERE e.created_by=#{ownerId} ORDER BY e.id
+    SELECT <include refid="employeeColumns"/>
+    FROM organization_employee e JOIN organization_department d ON d.id=e.department_id
+    WHERE e.created_by=#{ownerId} ORDER BY e.id
+  </select>
+  <select id="findEmployeesWithPushTime" resultType="java.util.LinkedHashMap">
+    SELECT <include refid="employeeColumns"/>,invitations.pushedAt
+    FROM organization_employee e JOIN organization_department d ON d.id=e.department_id
+    <include refid="com.aiquestion.repository.DashboardRepository.latestInvitationJoin">
+      <property name="employee" value="e.id"/>
+    </include>
+    WHERE e.created_by=#{owner} ORDER BY e.id
   </select>
   <select id="countOwnedDepartments" resultType="java.lang.Integer">
     SELECT COUNT(*) FROM organization_department WHERE id=#{departmentId} AND created_by=#{ownerId}<choose><when test="activeOnly"> AND status='ACTIVE'</when><otherwise></otherwise></choose>

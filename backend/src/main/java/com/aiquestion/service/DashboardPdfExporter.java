@@ -46,7 +46,8 @@ public final class DashboardPdfExporter {
   private static final class Layout implements AutoCloseable {
     static final float W=PDRectangle.A4.getWidth(), H=PDRectangle.A4.getHeight(), M=42, CW=W-2*M;
     static final Color INK=new Color(24,63,53), GREEN=new Color(40,133,108), MUTED=new Color(105,123,118),
-        LIGHT=new Color(242,247,245), LINE=new Color(222,232,227), AMBER=new Color(209,136,35);
+        LIGHT=new Color(242,247,245), LINE=new Color(222,232,227), AMBER=new Color(209,136,35),
+        RED=new Color(207,37,41), LIGHT_RED=new Color(255,245,245);
     final PDDocument doc;
     final PDType0Font font;
     final DashboardService.Report report;
@@ -80,7 +81,7 @@ public final class DashboardPdfExporter {
         {report.personal()?"待完成课程数":"待完成人次",(o.assigned()-o.completed())+(report.personal()?" 场":" 人次"),
             "未开始 "+o.notStarted()+" / 进行中 "+o.inProgress()}
       };
-      ensure(430);
+      ensure(450);
       float gap=10,cw=(CW-2*gap)/3,top=y;
       for(int i=0;i<cards.length;i++) {
         float x=M+(i%3)*(cw+gap),t=top+(i/3)*102;
@@ -89,7 +90,16 @@ public final class DashboardPdfExporter {
         text(cards[i][1],x+12,t+49,size,i==5?AMBER:INK);
         text(cards[i][2],x+12,t+74,8,MUTED);
       }
-      y=top+220;section("培训完成分布");
+      String failedLabel=report.personal()?"考试未通过场次":"考试未通过人次";
+      String failedValue=o.failedExams()+(report.personal()?" 场":" 人次");
+      y=top+204;
+      rect(M,y,CW,64,LIGHT_RED);
+      text(failedLabel,M+12,y+20,10,MUTED);
+      text(failedValue,M+12,y+49,fit(failedValue,cw-24,20),RED);
+      float infoX=M+cw+gap+12;
+      text("每位学员每场培训只看最近一次考试记录。",infoX,y+25,10,INK);
+      text("未参加、考试中和待批阅的记录均不计入。",infoX,y+44,9,MUTED);
+      y+=92;section("培训完成分布");
       long[] counts={o.completed(),o.inProgress(),o.notStarted()};String[] names={"已完成","进行中","未开始"};Color[] colors={GREEN,AMBER,new Color(174,189,184)};
       if(o.assigned()==0) paragraph("暂无培训名单。无统计分母的比例显示为 —。",10,MUTED,17);
       else for(int i=0;i<3;i++) {
@@ -121,12 +131,13 @@ public final class DashboardPdfExporter {
       paragraph("共 "+data.total()+" 场培训。有效学习时长是累计值，不代表课程标准时长。",9,MUTED,16);y+=10;
       table(new String[]{"培训名称","应完成","已完成","完成率","待完成","有效学习时长"},new float[]{CW-322,47,47,56,42,130},
         data.rows().stream().map(r->new String[]{str(r,"name"),integer(r,"assigned"),integer(r,"completed"),percent((Number)r.get("completionRate")),Long.toString((long)num(r,"assigned")-(long)num(r,"completed")),DurationText.hours(num(r,"studiedHours"))}).toList());
-      ensure(225);y+=20;section("统计口径");
+      ensure(240);y+=20;section("统计口径");
       for(String note:List.of(
         "培训时间：按培训开始日期筛选；未设置开始日期时按创建日期。",
         "应完成人次：每位学员每场培训计 1 人次。个人报告中对应应完成课程数。",
         "培训完成：学完材料且已提交关联考试答卷；无考试时只看学习。完成率 = 已完成 ÷ 应完成。",
         "考试通过率：通过人次 ÷ 应考人次，按最近一次考试记录判断；未考和待批阅计入分母。",
+        failedLabel+"只统计最近一次考试已出成绩且未通过的记录。学员学完材料并交卷后，即使未通过，也计入培训已完成。",
         report.personal() ? "待完成课程数 = 应完成课程数 - 已完成课程数，包含未开始和进行中的课程，不限是否逾期。"
             : "待完成人次 = 应完成人次 - 已完成人次，包含未开始和进行中的人次，不限是否逾期。",
         "进行中：已有学习或答题记录但尚未完成；没有记录计为未开始。",

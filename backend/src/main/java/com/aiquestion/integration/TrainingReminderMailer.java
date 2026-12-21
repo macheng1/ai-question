@@ -134,14 +134,19 @@ public class TrainingReminderMailer {
 
   /** 每个收件人单独发送，返回发送失败的地址，供管理端定向重试。 */
   public List<Failure> sendOverdueRoster(List<String> recipients, byte[] workbook, int rows) {
-    return sendRoster(recipients, workbook, rows, "逾期需跟进人员清单", "逾期情况");
+    return sendRoster(recipients, workbook, rows, "逾期需跟进人员清单", "逾期情况", true);
   }
 
   public List<Failure> sendIncompleteRoster(List<String> recipients, byte[] workbook, int rows) {
-    return sendRoster(recipients, workbook, rows, "未完成人员清单", "学习进度");
+    return sendRoster(recipients, workbook, rows, "未完成人员清单", "学习进度", true);
   }
 
-  private List<Failure> sendRoster(List<String> recipients, byte[] workbook, int rows, String title, String detail) {
+  public List<Failure> sendFailedExamsRoster(List<String> recipients, byte[] workbook, int rows) {
+    return sendRoster(recipients, workbook, rows, "考试未通过人员清单", "考试成绩", false);
+  }
+
+  private List<Failure> sendRoster(List<String> recipients, byte[] workbook, int rows,
+      String title, String detail, boolean datedFilename) {
     if (recipients == null || recipients.isEmpty())
       throw new BusinessException(ErrorCode.BAD_REQUEST, "请至少选择一个收件邮箱");
     var addresses = new java.util.TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
@@ -154,7 +159,8 @@ public class TrainingReminderMailer {
     if (sender == null || host.isBlank() || !validEmail(from))
       throw new BusinessException(ErrorCode.BAD_REQUEST, "请先配置发件邮箱");
     var failed = new java.util.ArrayList<Failure>();
-    String filename = title + "_" + java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")) + ".xlsx";
+    String suffix = datedFilename ? "_" + java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")) : "";
+    String filename = title + suffix + ".xlsx";
     for (String address : addresses) {
       long started = start("roster", address, rows, workbook.length);
       try {
@@ -189,6 +195,28 @@ public class TrainingReminderMailer {
     message.setSubject(subject.replaceAll("[\\r\\n]", " "));
     message.setText(body);
     senders.getObject().send(message);
+  }
+
+  public Failure sendLearnerFailedExams(String email, List<java.util.Map<String,Object>> rows) {
+    String baseUrl = requireConfigured();
+    var message = new SimpleMailMessage();
+    message.setFrom(from);
+    message.setTo(email);
+    message.setSubject("【e-learning】考试未通过提醒");
+    var body = new StringBuilder().append(rows.get(0).get("name"))
+        .append("，您好！\n\n您在以下培训中的最近一次考试未通过。\n");
+    for (var row : rows) {
+      body.append("\n").append(row.get("trainingName"));
+      if (row.get("examName") instanceof String exam && !exam.isBlank())
+        body.append("（").append(exam).append("）");
+      if (Boolean.TRUE.equals(row.get("examEntryOpen")))
+        body.append("\n").append(baseUrl).append("/training/").append(row.get("trainingId"));
+      body.append("\n");
+    }
+    message.setText(body.append("\n请登录学员个人中心，在「我的培训」中找到对应培训，点击「查看详情」。\n")
+        .append(baseUrl).append("/learner-login\n")
+        .append("\n如需了解补考安排或对考试结果有疑问，请联系培训管理员。").toString());
+    return deliverLearner(message, email, rows.size());
   }
 
   public Failure sendLearnerOverdue(String email, List<java.util.Map<String,Object>> rows) {

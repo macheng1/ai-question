@@ -1,12 +1,38 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { learningAction, learningHref, latestPassingAttempt, examEntryResult } from '../features/learner/status.ts';
+import { learningAction, learningHref, trainingTitleHref, latestPassingAttempt, examEntryResult } from '../features/learner/status.ts';
+
+test('training titles open active study for standalone and exam-linked trainings', () => {
+  for (const learningStatus of ['NOT_STARTED', 'IN_PROGRESS']) {
+    for (const examStatus of [undefined, 'WAITING_LEARNING', 'NOT_STARTED']) {
+      assert.equal(trainingTitleHref({ id: 69, learningStatus, examStatus }), '/training/69?resume=1');
+    }
+  }
+  assert.equal(trainingTitleHref({ id: 69, learningStatus: 'IN_PROGRESS', examStatus: 'PASSED' }), '/training/69?resume=1');
+});
+
+test('training titles only review materials when exams are ready or in progress', () => {
+  for (const examStatus of ['READY', 'IN_PROGRESS']) {
+    const row = { id: 69, learningStatus: 'COMPLETED', examStatus };
+    assert.equal(trainingTitleHref(row), '/training/69?review=1');
+    assert.equal(learningHref(row), '/training/69?exam=1');
+  }
+  // 新增材料可能降低学习进度，正在答题的学员仍只进入回看。
+  assert.equal(trainingTitleHref({ id: 69, learningStatus: 'IN_PROGRESS', examStatus: 'IN_PROGRESS' }), '/training/69?review=1');
+});
+
+test('completed training titles open review regardless of the grade', () => {
+  for (const examStatus of [undefined, 'PASSED', 'FAILED', 'RESULT_PENDING', 'ENDED']) {
+    assert.equal(trainingTitleHref({ id: 69, learningStatus: 'COMPLETED', examStatus }), '/training/69?review=1');
+  }
+});
 
 test('ended training always opens read-only materials even if learning is incomplete', () => {
   for (const learningStatus of ['NOT_STARTED', 'IN_PROGRESS', 'COMPLETED']) {
     const row = { id: 69, trainingEnded: true, learningStatus, examStatus: 'READY' };
     assert.equal(learningAction(row), '回看培训');
     assert.equal(learningHref(row), '/training/69?review=1');
+    assert.equal(trainingTitleHref(row), '/training/69?review=1');
   }
 });
 test('active learning and exam entry keep their existing behavior', () => {
@@ -18,6 +44,7 @@ test('pending review blocks exam entry by either status or pending flag', () => 
     const row = { id: 69, learningStatus:'COMPLETED', ...details };
     assert.equal(learningAction(row), '回看培训');
     assert.equal(learningHref(row), '/training/69?review=1');
+    assert.equal(trainingTitleHref({ ...row, learningStatus: 'IN_PROGRESS' }), '/training/69?review=1');
   }
 });
 

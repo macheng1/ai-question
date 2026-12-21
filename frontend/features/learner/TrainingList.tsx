@@ -2,6 +2,7 @@
 import { formatDuration } from "@/lib/duration";
 import { SurveyFeedbackModal } from "./SurveyFeedbackModal";
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Banner,
@@ -26,6 +27,7 @@ import {
   formatTime,
   learningAction,
   learningHref,
+  trainingTitleHref,
 } from "./status";
 
 export function TrainingList({
@@ -152,7 +154,13 @@ export function TrainingList({
                 title: "培训名称",
                 dataIndex: "name",
                 render: (name: string, row) => <div className="min-w-0">
-                  <p className="[overflow-wrap:anywhere] font-medium">{name}</p>
+                  <Link
+                    href={trainingTitleHref(row)}
+                    prefetch={false}
+                    className="[overflow-wrap:anywhere] font-medium text-[#246c58] underline-offset-4 hover:underline focus-visible:underline"
+                  >
+                    {name}
+                  </Link>
                   <p className="mt-1 text-xs text-slate-500">{row.assessmentId ? "培训 + 考试" : "独立培训"}</p>
                 </div>,
               },

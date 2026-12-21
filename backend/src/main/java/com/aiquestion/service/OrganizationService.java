@@ -2,6 +2,7 @@ package com.aiquestion.service;
 
 import com.aiquestion.common.*;
 import com.aiquestion.security.ManagementAccess;
+import java.time.LocalDate;
 import java.util.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,6 +26,14 @@ public class OrganizationService {
 
     public List<Map<String, Object>> employees() {
         return persistence.findEmployees(ManagementAccess.userId());
+    }
+
+    public List<Map<String, Object>> employees(LocalDate inviteStart, LocalDate inviteEnd, boolean includePushTime) {
+        if (!includePushTime && inviteStart == null && inviteEnd == null) return employees();
+        var filters = InvitationTime.filters(inviteStart, inviteEnd);
+        var employees = persistence.findEmployeesWithPushTime(ManagementAccess.userId(), filters);
+        employees.forEach(InvitationTime::normalize);
+        return employees;
     }
 
     private static String optionalText(String value, int maxLength, String label) {

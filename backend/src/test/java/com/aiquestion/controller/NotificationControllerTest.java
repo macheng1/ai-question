@@ -1,0 +1,129 @@
+package com.aiquestion.controller;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+import com.aiquestion.common.BusinessException;
+import com.aiquestion.common.ErrorCode;
+import com.aiquestion.common.GlobalExceptionHandler;
+import com.aiquestion.repository.NotificationRepository;
+import com.aiquestion.security.AccountIdentity;
+import com.aiquestion.security.AccountType;
+import com.aiquestion.security.ManagementAccess;
+import com.aiquestion.service.AccountService;
+import com.aiquestion.service.NotificationService;
+import java.time.Instant;
+import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+
+class NotificationControllerTest {
+  private static final String URL = "/management/notifications";
+  private static final String ADMIN = "Bearer admin";
+  private final AccountService accounts = mock(AccountService.class);
+  private final NotificationRepository repository = mock(NotificationRepository.class);
+  private final NotificationService service = new NotificationService(repository);
+  private final MockMvc mvc = MockMvcBuilders.standaloneSetup(new NotificationController(service))
+      .addInterceptors(new ManagementAccess(accounts))
+      .setControllerAdvice(new GlobalExceptionHandler()).build();
+
+  @BeforeEach void administrator() {
+    when(accounts.requireAdministrator(ADMIN)).thenReturn(new AccountIdentity(7L, AccountType.ADMIN, 7L));
+  }
+
+  @Test void loginAndAdministratorAreRequiredForBothReadsAndWrites() throws Exception {
+    when(accounts.requireAdministrator(null)).thenThrow(new BusinessException(ErrorCode.UNAUTHORIZED));
+    when(accounts.requireAdministrator("Bearer learner")).thenThrow(new BusinessException(ErrorCode.FORBIDDEN));
+    for (var request : List.of(get(URL), get(URL + "/unread-count"), get(URL + "/unread-ids"),
+        post(URL + "/9/read"), post(URL + "/read-all"))) {
+      mvc.perform(request).andExpect(status().isUnauthorized());
+      mvc.perform(request.header("Authorization", "Bearer learner")).andExpect(status().isForbidden());
+    }
+    verifyNoInteractions(repository);
+  }
+
+  @Test void listClampsToLastPageAndKeepsUnreadCountAcrossPages() throws Exception {
+    var pushedAt = Instant.parse("2026-12-21T09:30:00Z");
+    var item = new NotificationRepository.Item("9007199254740993", "NEW20261221-001", pushedAt,
+        5, 2, 0, 2, 1, "PARTIAL", true);
+    when(repository.total(7L)).thenReturn(21L);
+    when(repository.list(7L, 7L, 20L, 10)).thenReturn(List.of(item));
+    when(repository.unreadCount(7L, 7L)).thenReturn(8L);
+    mvc.perform(get(URL).header("Authorization", ADMIN).param("page", "99").param("enterpriseId", "99"))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(21))
+        .andExpect(jsonPath("$.data.page").value(3)).andExpect(jsonPath("$.data.pageSize").value(10))
+        .andExpect(jsonPath("$.data.unreadCount").value(8))
+        .andExpect(jsonPath("$.data.rows[0].id").value(item.id()))
+        .andExpect(jsonPath("$.data.rows[0].pushedAt").value(pushedAt.toString()))
+        .andExpect(jsonPath("$.data.rows[0].status").value("PARTIAL"))
+        .andExpect(jsonPath("$.data.rows[0].failed").value(1))
+        .andExpect(jsonPath("$.data.rows[0].read").value(true));
+    verify(repository, never()).markAllRead(anyLong(), anyLong(), anyList());
+    verify(repository, never()).unreadIds(anyLong(), anyLong());
+    verify(repository, never()).markRead(anyLong(), anyLong(), anyLong());
+  }
+
+  @Test void emptyListUsesFirstPageAndPassesBothIdentities() {
+    var page = service.list(7L, 12L, 3, 20);
+    assertEquals(1, page.page());
+    assertEquals(0, page.total());
+    verify(repository).list(7L, 12L, 0L, 20);
+    verify(repository).unreadCount(7L, 12L);
+  }
+
+  @Test void invalidPaginationAndIdsNeverReachStorage() throws Exception {
+    for (var request : List.of(get(URL).param("page", "0"), get(URL).param("pageSize", "0"),
+        get(URL).param("pageSize", "101"), post(URL + "/0/read"), post(URL + "/read-all"),
+        post(URL + "/read-all").contentType("application/json").content("{\"ids\":[]}"),
+        post(URL + "/read-all").contentType("application/json").content("{\"ids\":[2,null]}"))) {
+      mvc.perform(request.header("Authorization", ADMIN)).andExpect(status().isBadRequest());
+    }
+    verifyNoInteractions(repository);
+  }
+
+  @Test void readingOneOrAllTwiceReturnsCurrentUnreadCount() throws Exception {
+    when(repository.unreadCount(7L, 7L)).thenReturn(2L, 1L, 1L, 0L, 1L);
+    when(repository.markRead(7L, 7L, 9L)).thenReturn(1, 0);
+    when(repository.exists(7L, 9L)).thenReturn(true);
+    var selection = List.of(9007199254740993L);
+    when(repository.unreadIds(7L, 7L)).thenReturn(List.of("9007199254740993"));
+    when(repository.markAllRead(7L, 7L, selection)).thenReturn(1, 0);
+    mvc.perform(get(URL + "/unread-count").header("Authorization", ADMIN))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.data.unreadCount").value(2));
+    for (int i = 0; i < 2; i++) {
+      mvc.perform(post(URL + "/9/read").header("Authorization", ADMIN).param("adminId", "99"))
+          .andExpect(status().isOk()).andExpect(jsonPath("$.data.unreadCount").value(1));
+    }
+    mvc.perform(get(URL + "/unread-ids").header("Authorization", ADMIN).param("enterpriseId", "99"))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.data[0]").value("9007199254740993"));
+    for (int i = 0; i < 2; i++) {
+      mvc.perform(post(URL + "/read-all").header("Authorization", ADMIN).param("adminId", "99")
+          .contentType("application/json").content("{\"ids\":[\"9007199254740993\"]}"))
+          .andExpect(status().isOk()).andExpect(jsonPath("$.data.unreadCount").value(i));
+    }
+    verify(repository, times(2)).markRead(7L, 7L, 9L);
+    verify(repository, times(2)).markAllRead(7L, 7L, selection);
+  }
+
+  @Test void largeSnapshotsAreWrittenInBoundedChunks() {
+    var ids = java.util.stream.LongStream.rangeClosed(1L, 501L).boxed().toList();
+    service.markAllRead(7L, 12L, ids);
+    verify(repository).markAllRead(7L, 12L, ids.subList(0, 500));
+    verify(repository).markAllRead(7L, 12L, List.of(501L));
+    verify(repository).unreadCount(7L, 12L);
+    verifyNoMoreInteractions(repository);
+  }
+
+  @Test void foreignAndProcessingBatchesAreIndistinguishableFromMissing() throws Exception {
+    // The repository exposes only terminal batches belonging to the signed-in enterprise.
+    mvc.perform(post(URL + "/11/read").header("Authorization", ADMIN).param("enterpriseId", "8"))
+        .andExpect(status().isNotFound()).andExpect(jsonPath("$.success").value(false));
+    verify(repository).markRead(7L, 7L, 11L);
+    verify(repository).exists(7L, 11L);
+    verifyNoMoreInteractions(repository);
+  }
+}

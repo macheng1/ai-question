@@ -10,6 +10,8 @@ import org.apache.ibatis.annotations.Param;
 public interface OrganizationRepository {
   List<Map<String, Object>> findDepartmentsWithEmployeeCounts(@Param("ownerId") Long ownerId);
   List<Map<String, Object>> findEmployees(@Param("ownerId") Long ownerId);
+  List<Map<String, Object>> findEmployeesWithPushTime(
+      @Param("owner") Long owner, @Param("filters") Map<String, Object> filters);
   List<Integer> countOwnedDepartments(
       @Param("departmentId") Long departmentId,
       @Param("ownerId") Long ownerId,

@@ -26,6 +26,7 @@ public class DashboardService {
       double studiedHours,
       long examAssigned,
       long passed,
+      long failedExams,
       long overdue,
       long missingDuration,
       Double completionRate,
@@ -39,7 +40,20 @@ public class DashboardService {
       int total,
       int page,
       int pageSize,
-      String updatedAt) {}
+      String updatedAt,
+      @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+      CompletionPage completion) {
+    public Result(Overview overview, List<Map<String, Object>> departments, List<Map<String, Object>> trend,
+        List<Map<String, Object>> rows, int total, int page, int pageSize, String updatedAt) {
+      this(overview, departments, trend, rows, total, page, pageSize, updatedAt, null);
+    }
+  }
+
+  public record TrainingRef(long id, String name) {}
+  public record LearnerCompletion(long employeeId, String name, String departmentName,
+      List<TrainingRef> completed, List<TrainingRef> pending) {}
+  public record CompletionPage(List<LearnerCompletion> rows, int total, int page, int pageSize, int maxAssigned) {}
+  private record PendingLearner(long id, int pending) {}
 
   public Map<String, Object> options(long owner) {
     return repository.options(owner);
@@ -60,7 +74,7 @@ public class DashboardService {
     scope.add("培训时间：" + (start == null ? "不限开始日期" : start) + " 至 " + (end == null ? "不限结束日期" : end));
     if (inviteStart != null || inviteEnd != null)
       scope.add("邀请学员培训时间：" + (inviteStart == null ? "不限开始日期" : inviteStart) + " 至 "
-          + (inviteEnd == null ? "不限结束日期" : inviteEnd) + "（已完成接收的批次）");
+          + (inviteEnd == null ? "不限结束日期" : inviteEnd) + "（按学员成功推送时间，北京时间）");
     scope.add("培训：" + optionName(repository.trainingOptions(owner), trainingId, "全部培训"));
     scope.add("分配时部门：" + optionName(repository.departmentOptions(owner), departmentId, "全部部门"));
     var categories = Map.of("UNCATEGORIZED", "未分类", "ONBOARDING", "入职培训", "SAFETY", "安全培训", "POLICY", "制度培训");
@@ -129,6 +143,13 @@ public class DashboardService {
   }
 
   @Transactional(readOnly = true)
+  public List<Map<String, Object>> exportFailedExams(long owner, LocalDate start, LocalDate end,
+      LocalDate inviteStart, LocalDate inviteEnd, Long trainingId, Long departmentId, String category, Long employeeId) {
+    return loadDetails(owner, start, end, inviteStart, inviteEnd, trainingId, departmentId, category,
+        "failedExams", "ALL", 1, 10, false, employeeId).rows();
+  }
+
+  @Transactional(readOnly = true)
   public List<Map<String, Object>> overdueRows(long owner, LocalDate start, LocalDate end,
       Long trainingId, Long departmentId, String category) {
     return overdueRows(owner, start, end, null, null, trainingId, departmentId, category, null);
@@ -187,28 +208,47 @@ public class DashboardService {
     return emails;
   }
 
+  @Transactional(readOnly = true)
+  public Result load(long owner, LocalDate start, LocalDate end, LocalDate inviteStart, LocalDate inviteEnd,
+      Long trainingId, Long departmentId, String category, String tab, String status, int page, int pageSize,
+      Long employeeId, Integer completionPage) {
+    return loadDetails(owner, start, end, inviteStart, inviteEnd, trainingId, departmentId, category,
+        tab, status, page, pageSize, true, employeeId, completionPage);
+  }
+
   private Result loadDetails(long owner, LocalDate start, LocalDate end, LocalDate inviteStart, LocalDate inviteEnd, Long trainingId,
       Long departmentId, String category, String tab, String status, int page, int pageSize,
       boolean paginate, Long employeeId) {
+    return loadDetails(owner, start, end, inviteStart, inviteEnd, trainingId, departmentId, category,
+        tab, status, page, pageSize, paginate, employeeId, null);
+  }
+
+  private Result loadDetails(long owner, LocalDate start, LocalDate end, LocalDate inviteStart, LocalDate inviteEnd, Long trainingId,
+      Long departmentId, String category, String tab, String status, int page, int pageSize,
+      boolean paginate, Long employeeId, Integer completionPage) {
+    if (completionPage != null && (completionPage < 1 || completionPage > 1000000 || !"learnerHours".equals(tab)))
+      fail("学员培训完成情况分页参数无效");
     if (start != null && end != null && start.isAfter(end)) fail("开始日期不能晚于结束日期");
-    if (inviteStart != null && inviteEnd != null && inviteStart.isAfter(inviteEnd)) fail("邀请学员培训开始日期不能晚于结束日期");
+    var filters = InvitationTime.filters(inviteStart, inviteEnd);
     if (page < 1 || page > 1000000 || !Set.of(10, 20, 50).contains(pageSize)) fail("分页参数无效");
-    if (!Set.of("trainings", "learnerHours", "learners", "incomplete", "exams", "logs").contains(tab))
+    if (!Set.of("trainings", "learnerHours", "learners", "incomplete", "failedExams", "exams", "logs").contains(tab))
       fail("明细类型无效");
-    if (!Set.of("ALL", "COMPLETED", "NOT_STARTED", "IN_PROGRESS", "OVERDUE").contains(status))
+    if (("failedExams".equals(tab) && !"ALL".equals(status))
+        || !Set.of("ALL", "COMPLETED", "NOT_STARTED", "IN_PROGRESS", "OVERDUE").contains(status))
       fail("状态无效");
     if ((trainingId != null && trainingId <= 0) || (departmentId != null && departmentId <= 0))
       fail("筛选参数无效");
     if (employeeId != null && employeeId <= 0) fail("学员筛选参数无效");
-    var filters = new HashMap<String, Object>();
     if (employeeId != null) filters.put("employeeId", employeeId);
     if (start != null) filters.put("start", databaseDay(start));
     if (end != null) filters.put("end", databaseDay(end.plusDays(1)));
-    if (inviteStart != null) filters.put("inviteStart", databaseDay(inviteStart));
-    if (inviteEnd != null) filters.put("inviteEnd", databaseDay(inviteEnd.plusDays(1)));
     if (trainingId != null) filters.put("trainingId", trainingId);
     if (departmentId != null) filters.put("departmentId", departmentId);
     if (category != null && !category.isBlank()) filters.put("category", category);
+    if ("failedExams".equals(tab) || ("learners".equals(tab) && "OVERDUE".equals(status)))
+      filters.put("includeResultVisibility", true);
+    if ("failedExams".equals(tab)) filters.put("includeExamDetails", true);
+    if ("incomplete".equals(tab) || "logs".equals(tab)) filters.put("includePushTime", true);
     var trainings = repository.trainings(owner, filters);
     var rows = new ArrayList<Map<String, Object>>();
     var now = LocalDateTime.now(ZoneOffset.UTC);
@@ -228,6 +268,7 @@ public class DashboardService {
             hours(rows.stream().mapToDouble(r -> number(r, "studiedSeconds")).sum()),
             examAssigned,
             passed,
+            rows.stream().filter(DashboardService::failedExam).count(),
             overdue,
             rows.stream().filter(r -> number(r, "missingDuration") > 0).count(),
             rate(completed, rows.size()),
@@ -250,6 +291,7 @@ public class DashboardService {
     }
     departments.sort(Comparator.comparingDouble(r -> -(double) r.get("rate")));
     var trend = trend(rows);
+    CompletionPage completion = null;
     List<Map<String, Object>> detail;
     if ("trainings".equals(tab)) {
       detail = new ArrayList<>();
@@ -275,6 +317,7 @@ public class DashboardService {
       for (var row : rows)
         byEmployee.computeIfAbsent(((Number) row.get("employeeId")).longValue(), key -> new ArrayList<>()).add(row);
       detail = new ArrayList<>();
+      if (completionPage != null) completion = completionPage(byEmployee, completionPage, pageSize);
       for (var entry : byEmployee.entrySet()) {
         var assignments = entry.getValue();
         var employee = new LinkedHashMap<String, Object>();
@@ -292,6 +335,7 @@ public class DashboardService {
                   row ->
                       switch (tab) {
                         case "incomplete" -> !Boolean.TRUE.equals(row.get("completed"));
+                        case "failedExams" -> failedExam(row);
                         case "exams" -> row.get("assessmentId") != null;
                         case "logs" -> row.get("sessionId") != null;
                         default -> true;
@@ -307,20 +351,58 @@ public class DashboardService {
     int total = detail.size();
     int actualPage = Math.min(page, Math.max(1, (total + pageSize - 1) / pageSize));
     int offset = (actualPage - 1) * pageSize;
+    var pageRows = List.copyOf(paginate ? detail.subList(offset, Math.min(total, offset + pageSize)) : detail);
+    if (filters.containsKey("includePushTime")) pageRows.forEach(InvitationTime::normalize);
     return new Result(
         overview,
         departments,
         trend,
-        List.copyOf(paginate ? detail.subList(offset, Math.min(total, offset + pageSize)) : detail),
+        pageRows,
         total,
         actualPage,
         pageSize,
-        Instant.now().toString());
+        Instant.now().toString(), completion);
+  }
+
+  // 先按完整培训名单统计，再只为当前页组装名称清单，避免重复查询。
+  private static CompletionPage completionPage(Map<Long, List<Map<String, Object>>> groups, int page, int size) {
+    var learners = new ArrayList<PendingLearner>();
+    int maxAssigned = 0;
+    for (var entry : groups.entrySet()) {
+      var rows = entry.getValue();
+      int pending = rows.size() - (int) count(rows, "completed");
+      if (pending == 0) continue;
+      learners.add(new PendingLearner(entry.getKey(), pending));
+      maxAssigned = Math.max(maxAssigned, rows.size());
+    }
+    learners.sort(Comparator.comparingInt(PendingLearner::pending).reversed().thenComparingLong(PendingLearner::id));
+    int total = learners.size();
+    int actual = Math.min(page, Math.max(1, (total + size - 1) / size));
+    int offset = (actual - 1) * size;
+    var result = new ArrayList<LearnerCompletion>();
+    for (var learner : learners.subList(offset, Math.min(total, offset + size))) {
+      var assignments = groups.get(learner.id());
+      var first = assignments.get(0);
+      var completed = new ArrayList<TrainingRef>();
+      var pending = new ArrayList<TrainingRef>();
+      for (var row : assignments) {
+        var ref = new TrainingRef(((Number) row.get("trainingId")).longValue(), (String) row.get("trainingName"));
+        (Boolean.TRUE.equals(row.get("completed")) ? completed : pending).add(ref);
+      }
+      result.add(new LearnerCompletion(learner.id(), (String) first.get("name"),
+          (String) first.get("departmentName"), completed, pending));
+    }
+    return new CompletionPage(result, total, actual, size, maxAssigned);
   }
 
   private static boolean overallComplete(Map<String,Object> row, String learning) {
     return "COMPLETED".equals(learning) && (row.get("assessmentId") == null || row.get("firstSubmittedAt") != null
         || "SUBMITTED".equals(row.get("attemptStatus")) || "PENDING_REVIEW".equals(row.get("attemptStatus")));
+  }
+
+  // 与考试状态列共用最近一次作答的判定，不按应考减通过推算。
+  private static boolean failedExam(Map<String, Object> row) {
+    return "FAILED".equals(row.get("examStatus"));
   }
 
   static boolean passedExam(Map<String,Object> row) {
@@ -338,6 +420,8 @@ public class DashboardService {
 
   private Map<String, Object> decorate(Map<String, Object> source, LocalDateTime now) {
     var row = new LinkedHashMap<String, Object>(source);
+    if (row.containsKey("resultVisible")) row.put("resultVisible", flag(row.get("resultVisible")));
+    if (row.containsKey("examEntryOpen")) row.put("examEntryOpen", flag(row.get("examEntryOpen")));
     String learning = learningStatus(row);
     boolean learned = "COMPLETED".equals(learning), passed = passedExam(row);
     boolean pendingReview = "PENDING_REVIEW".equals(row.get("attemptStatus"));

@@ -42,6 +42,13 @@ export function learnerExamStatus(row: LearnerTraining) {
   return isPendingReview(row) ? "PENDING_REVIEW" : row.examStatus || "";
 }
 
+// 培训标题只打开学习材料，开考和续考由明确的考试操作触发。
+export function trainingTitleHref(row: LearnerTraining) {
+  const review = row.trainingEnded || row.learningStatus === "COMPLETED" ||
+    row.examStatus === "IN_PROGRESS" || isPendingReview(row);
+  return `/training/${row.id}?${review ? "review" : "resume"}=1`;
+}
+
 export function learningAction(row: LearnerTraining) {
   if (row.trainingEnded || isPendingReview(row)) return "回看培训";
   if (row.learningStatus === "NOT_STARTED") return "开始学习";

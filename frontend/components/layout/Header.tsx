@@ -17,6 +17,7 @@ import {
 import { useCurrentSession } from "@/features/auth/store";
 import { learnerEntry } from "@/features/auth/learner-session";
 import { accountHome, accountSettings } from "@/features/auth/navigation";
+import { NotificationBell } from "@/features/notifications/NotificationBell";
 
 export function Header() {
   const router = useRouter();
@@ -34,6 +35,9 @@ export function Header() {
         </Link>
         {identity ? (
           <Space className="ml-auto max-w-full" wrap>
+            {identity.accountType === "ADMIN" && (
+              <NotificationBell key={`${identity.enterpriseId}:${identity.userId}`} />
+            )}
             {identity.accountType === "ADMIN" && (
               <a
                 href="/manuals/admin-guide.docx"

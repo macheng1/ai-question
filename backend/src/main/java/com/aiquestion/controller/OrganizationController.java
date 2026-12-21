@@ -4,6 +4,8 @@ import com.aiquestion.common.ApiResponse;
 import com.aiquestion.service.OrganizationService;
 import com.aiquestion.service.EmployeeWorkbookService;
 import java.io.IOException;
+import java.time.LocalDate;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.bind.annotation.*;
@@ -26,8 +28,11 @@ public class OrganizationController {
   }
 
   @GetMapping("/employees")
-  public ApiResponse<?> employees() {
-    return ApiResponse.ok(service.employees());
+  public ApiResponse<?> employees(
+      @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate inviteStart,
+      @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate inviteEnd,
+      @RequestParam(defaultValue = "false") boolean includePushTime) {
+    return ApiResponse.ok(service.employees(inviteStart, inviteEnd, includePushTime));
   }
 
   @PostMapping("/departments")

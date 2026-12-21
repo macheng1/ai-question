@@ -108,10 +108,42 @@ class MailJobsTest {
       jobs.submit(7,UUID.randomUUID().toString(),new MailJobs.Command(kind,"incomplete",null,null,first));
       assertThrows(BusinessException.class,()->jobs.submit(7,UUID.randomUUID().toString(),
           new MailJobs.Command(kind,"incomplete",null,null,reversed)));
+      jobs.submit(7,UUID.randomUUID().toString(),new MailJobs.Command(kind,"failedExams",null,null,first));
+      assertThrows(BusinessException.class,()->jobs.submit(7,UUID.randomUUID().toString(),
+          new MailJobs.Command(kind,"failedExams",null,null,reversed)));
+      assertThrows(BusinessException.class,()->jobs.submit(7,UUID.randomUUID().toString(),
+          new MailJobs.Command(kind,"unknown",null,null,first)));
       jobs.submit(7,UUID.randomUUID().toString(),new MailJobs.Command(kind,"overdue",null,null,first));
     }
     jobs.submit(7,UUID.randomUUID().toString(),new MailJobs.Command(MailJobs.Kind.FORWARD,"incomplete",null,null,another));
     jobs.stop();
+  }
+
+  @Test void onlyIncompleteForwardAttachmentsDependOnPushDates() throws Exception {
+    var mail = mock(TrainingReminderMailer.class);
+    when(mail.requireConfigured()).thenReturn("https://example.org");
+    var jobs = new MailJobs(repo,null,mail,null,null,new ObjectMapper().findAndRegisterModules());
+    var day = java.time.LocalDate.of(2026,12,10);
+    var first = new RosterMailService.Selection(null,null,null,null,null,List.of("18-7"),List.of("a@example.org"),null,day,null);
+    var second = new RosterMailService.Selection(null,null,null,null,null,first.records(),first.recipients(),null,null,day);
+    try {
+      for (var kind : List.of(MailJobs.Kind.NOTIFY, MailJobs.Kind.FORWARD)) {
+        for (var scope : List.of("incomplete", "overdue", "failedExams")) {
+          String jobId = UUID.randomUUID().toString();
+          var a = new MailJobs.Command(kind,scope,null,null,first);
+          var b = new MailJobs.Command(kind,scope,null,null,second);
+          assertEquals("QUEUED", jobs.submit(7,jobId,a).state());
+          assertEquals("QUEUED", jobs.submit(7,jobId,a).state());
+          assertThrows(BusinessException.class, () -> jobs.submit(7,UUID.randomUUID().toString(),a));
+          if (kind == MailJobs.Kind.FORWARD && "incomplete".equals(scope)) {
+            assertThrows(BusinessException.class, () -> jobs.submit(7,jobId,b));
+            assertEquals("QUEUED", jobs.submit(7,UUID.randomUUID().toString(),b).state());
+          } else {
+            assertThrows(BusinessException.class, () -> jobs.submit(7,UUID.randomUUID().toString(),b));
+          }
+        }
+      }
+    } finally { jobs.stop(); }
   }
 
   @Test void restartAfterEnqueueAndDuplicateSubmissionDoNotResend() throws Exception {
@@ -127,7 +159,7 @@ class MailJobsTest {
     var latch = new CountDownLatch(1);
     when(roster.notifyLearners("incomplete",7,selection)).thenAnswer(call -> {
       assertTrue(latch.await(5,TimeUnit.SECONDS));
-      return new RosterMailService.NotifyResult(1,0,0,0,List.of(),List.of());
+      return new RosterMailService.NotifyResult(1,0,0,0,0,List.of(),List.of());
     });
     var json = new ObjectMapper().findAndRegisterModules();
     var first = new MailJobs(repo,accounts,mail,null,roster,json);

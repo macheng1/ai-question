@@ -27,7 +27,8 @@ class MapperContractTest {
       filters.put("inviteStart", java.time.LocalDateTime.of(2026, 12, 10, 0, 0));
       filters.put("inviteEnd", java.time.LocalDateTime.of(2026, 12, 11, 0, 0));
       String sql = mapped.getBoundSql(params).getSql();
-      assertTrue(sql.contains("b.status='COMPLETED'"));
+      assertTrue(sql.contains("b.status IN ('COMPLETED', 'PARTIAL')"));
+      assertTrue(sql.contains("bi.result IN ('CREATED', 'UPDATED', 'UNCHANGED')"));
       assertTrue(sql.contains("b.enterprise_id=?"));
       assertTrue(sql.contains("bi.employee_id=" + (statement.equals("trainings") ? "scope.employee_id" : "ta.employee_id")));
       assertFalse(sql.contains("${"));

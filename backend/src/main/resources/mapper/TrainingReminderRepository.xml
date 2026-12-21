@@ -2,7 +2,7 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.aiquestion.repository.TrainingReminderRepository">
   <select id="findTrainingDeadline" resultType="java.util.LinkedHashMap">
-    SELECT t.name,t.end_at,a.end_at exam_end_at,t.assessment_id FROM training t LEFT JOIN assessment_task a ON a.id=t.assessment_id WHERE t.id=#{trainingId}
+    SELECT t.name,t.end_at,a.end_at exam_end_at,a.show_result_immediately resultVisible,t.assessment_id FROM training t LEFT JOIN assessment_task a ON a.id=t.assessment_id WHERE t.id=#{trainingId}
   </select>
   <select id="findParticipantsWithoutExamReminder" resultType="java.util.LinkedHashMap">
     SELECT p.employee_id FROM assessment_participant p

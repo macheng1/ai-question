@@ -3,7 +3,7 @@ import type { DashboardData, DashboardOptions, DashboardQuery } from "./types";
 import { reportFilters } from "./report";
 export const getDashboardOptions = () =>
   apiClient.get<DashboardOptions>("/management/dashboard/options");
-export const getDashboard = (query: DashboardQuery) =>
+export const getDashboard = (query: DashboardQuery & { completionPage?: number }) =>
   apiClient.get<DashboardData>("/management/dashboard", query);
 
 export const exportDashboardReport = (query: DashboardQuery) =>
@@ -14,10 +14,14 @@ export const exportDashboardReport = (query: DashboardQuery) =>
   });
 
 export const exportDashboardRows = (query: DashboardQuery) => {
-  const { status } = query;
-  const roster = query.tab === "incomplete";
-  return apiClient.download(roster ? "/management/dashboard/incomplete/export" : "/management/dashboard/logs/export", {
-    params: { ...reportFilters(query), status },
-    filename: roster ? "未完成人员名单.xlsx" : "学习日志.xlsx",
+  const scope = query.tab === "incomplete" || query.tab === "failedExams" ? query.tab : "logs";
+  const filenames = {
+    incomplete: "未完成人员名单.xlsx",
+    failedExams: "考试未通过人员清单.xlsx",
+    logs: "学习日志.xlsx",
+  };
+  return apiClient.download(`/management/dashboard/${scope}/export`, {
+    params: { ...reportFilters(query), status: query.status },
+    filename: filenames[scope],
   });
 };

@@ -54,7 +54,14 @@ public class MailJobs {
           if (email != null) addresses.add(email.trim().toLowerCase(Locale.ROOT));
       if (selection.records().stream().anyMatch(Objects::isNull))
         throw new BusinessException(ErrorCode.BAD_REQUEST, "请检查所选名单");
-      target = List.of(cmd.kind(), cmd.scope(), new TreeSet<>(selection.records()), addresses);
+      var parts = new ArrayList<Object>(List.of(cmd.kind(), cmd.scope(), new TreeSet<>(selection.records()), addresses));
+      // 仅未完成名单附件的推送时间随邀请日期范围变化，其他任务保留原去重规则。
+      if (cmd.kind() == Kind.FORWARD && "incomplete".equals(cmd.scope())
+          && (selection.inviteStart() != null || selection.inviteEnd() != null)) {
+        parts.add(Objects.toString(selection.inviteStart(), ""));
+        parts.add(Objects.toString(selection.inviteEnd(), ""));
+      }
+      target = parts;
     }
     return cn.hutool.crypto.digest.DigestUtil.sha256Hex(json.writeValueAsBytes(target));
   }
@@ -62,7 +69,7 @@ public class MailJobs {
   public Status submit(long owner, String id, Command cmd) throws Exception {
     if (cmd.kind() == null || (cmd.kind() == Kind.TRAINING
         ? cmd.trainingId() == null || cmd.reminder() == null || !id.equals(cmd.reminder().requestId())
-        : (!"incomplete".equals(cmd.scope()) && !"overdue".equals(cmd.scope())) || cmd.selection() == null
+        : !RosterMailService.supports(cmd.scope()) || cmd.selection() == null
           || cmd.selection().records() == null || cmd.selection().records().isEmpty()))
       throw new BusinessException(ErrorCode.BAD_REQUEST, "请检查邮件任务和所选名单");
     String origin = cmd.kind() == Kind.FORWARD ? "" : mailer.requireConfigured();

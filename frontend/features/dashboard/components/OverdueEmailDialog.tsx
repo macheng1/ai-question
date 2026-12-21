@@ -4,11 +4,18 @@ import { useRef, useState } from "react";
 import { useMountedRef } from "@/lib/hooks/useMountedRef";
 import { Banner, Button, Input, Modal, Toast } from "@douyinfe/semi-ui";
 import { splitDeliveryIssues } from "@/lib/api/mailResults";
-import { sendMailJob } from "@/lib/api/mailJobs";
+import { sendMailJob, type RosterScope } from "@/lib/api/mailJobs";
+import { selectedLearnerCount } from "../roster";
 import type { DashboardFilters } from "../types";
 
+const titles: Record<RosterScope, string> = {
+  incomplete: "发送未完成人员清单",
+  overdue: "发送逾期需跟进人员清单",
+  failedExams: "发送考试未通过人员清单",
+};
+
 export function OverdueEmailDialog({ scope, records, filters, onClose }: {
-  scope: "incomplete" | "overdue"; records: string[]; filters: DashboardFilters; onClose: () => void;
+  scope: RosterScope; records: string[]; filters: DashboardFilters; onClose: () => void;
 }) {
   const active = useMountedRef();
   const [manual, setManual] = useState("");
@@ -42,13 +49,13 @@ export function OverdueEmailDialog({ scope, records, filters, onClose }: {
     } catch (e) { const message = e instanceof Error ? e.message : "发送失败"; if (active.current) setError(message); else Toast.error(message); }
     finally { sending.current = false; setBusy(false); }
   }
-  return <Modal title={scope === "incomplete" ? "发送未完成人员清单" : "发送逾期需跟进人员清单"} visible onCancel={onClose} closable
+  return <Modal title={titles[scope]} visible onCancel={onClose} closable
     maskClosable={false} closeOnEsc footer={<>
       <Button onClick={onClose}>{busy ? "后台发送" : "取消"}</Button>
       <Button theme="solid" loading={busy} disabled={!recipients.length || busy} onClick={send}>发送</Button>
     </>}>
     <div className="space-y-4">
-      <p>已选 {new Set(records.map(key => key.split("-")[1])).size} 名学员，共 {records.length} 条培训记录。</p>
+      <p>已选 {selectedLearnerCount(records)} 名学员，共 {records.length} 条{scope === "failedExams" ? "考试未通过" : "培训"}记录。</p>
       <Input aria-label="手动填写收件邮箱" value={manual} disabled={busy} onChange={setManual}
         placeholder="手动填写邮箱，多个地址用逗号或分号分隔" />
       {!!failures.length && <div className="max-h-64 overflow-auto"><table className="w-full text-left text-sm"><thead><tr><th>收件邮箱</th><th>失败原因</th></tr></thead><tbody>{failures.map(item => <tr key={item.email}><td className="py-2 pr-3">{item.email}</td><td>{item.reason}</td></tr>)}</tbody></table></div>}

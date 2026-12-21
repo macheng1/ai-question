@@ -86,6 +86,24 @@ public class DashboardController {
         .body(DashboardLogExporter.writeRoster(rows));
   }
 
+  @GetMapping("/failedExams/export")
+  public ResponseEntity<byte[]> exportFailedExams(
+      @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate inviteStart,
+      @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate inviteEnd,
+      @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate start,
+      @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate end,
+      @RequestParam(required = false) Long trainingId,
+      @RequestParam(required = false) Long departmentId,
+      @RequestParam(required = false) Long employeeId,
+      @RequestParam(required = false) String category) throws IOException {
+    var rows = service.exportFailedExams(ManagementAccess.userId(), start, end, inviteStart, inviteEnd, trainingId, departmentId, category, employeeId);
+    return ResponseEntity.ok()
+        .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
+            .filename("考试未通过人员清单.xlsx", StandardCharsets.UTF_8).build().toString())
+        .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+        .body(DashboardLogExporter.writeFailedExams(rows));
+  }
+
   @GetMapping
   public ApiResponse<DashboardService.Result> load(
       @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate inviteStart,
@@ -100,7 +118,8 @@ public class DashboardController {
       @RequestParam(defaultValue = "trainings") String tab,
       @RequestParam(defaultValue = "ALL") String status,
       @RequestParam(defaultValue = "1") int page,
-      @RequestParam(defaultValue = "10") int pageSize) {
+      @RequestParam(defaultValue = "10") int pageSize,
+      @RequestParam(required = false) Integer completionPage) {
     return ApiResponse.ok(
         service.load(
             ManagementAccess.userId(),
@@ -114,6 +133,6 @@ public class DashboardController {
             tab,
             status,
             page,
-            pageSize, employeeId));
+            pageSize, employeeId, completionPage));
   }
 }

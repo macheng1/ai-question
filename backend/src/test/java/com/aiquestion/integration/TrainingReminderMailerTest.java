@@ -80,6 +80,58 @@ class TrainingReminderMailerTest {
     assertTrue(mail.getText().contains("https://example.com/training/2"));
   }
 
+  @Test void failedExamsIncludeOnlyOpenTrainingLinksAndDoNotPromiseARetake() {
+    var sender = mock(JavaMailSender.class);
+    assertNull(mailer(sender).sendLearnerFailedExams("learner@example.com", List.of(
+        Map.of("name","小李","trainingId",1,"trainingName","培训甲","examName","考试甲","score",43,"examEntryOpen",true),
+        Map.of("name","小李","trainingId",2,"trainingName","培训乙","examName","考试乙","examEntryOpen",true),
+        Map.of("name","小李","trainingId",3,"trainingName","培训丙","examName","考试丙","examEntryOpen",false))));
+    var captured = org.mockito.ArgumentCaptor.forClass(SimpleMailMessage.class);
+    verify(sender).send(captured.capture());
+    var mail = captured.getValue();
+    assertArrayEquals(new String[]{"learner@example.com"}, mail.getTo());
+    assertEquals("【e-learning】考试未通过提醒",mail.getSubject());
+    assertTrue(mail.getText().contains("培训甲（考试甲）\nhttps://example.com/training/1"));
+    assertTrue(mail.getText().contains("培训乙（考试乙）\nhttps://example.com/training/2"));
+    assertTrue(mail.getText().contains("培训丙（考试丙）"));
+    assertFalse(mail.getText().contains("/training/3"));
+    assertTrue(mail.getText().contains("https://example.com/learner-login"));
+    assertTrue(mail.getText().contains("请联系培训管理员"));
+    assertFalse(mail.getText().contains("43"));
+    assertFalse(mail.getText().contains("逾期"));
+  }
+
+  @Test void closedOrUnknownExamEntriesUseOnlyTheLearnerCenterBehindProxy() {
+    var sender = mock(JavaMailSender.class);
+    request.removeHeader("Origin");
+    request.addHeader("Origin","https://learn.example.org:58460");
+    request.addHeader("Referer","https://learn.example.org:58460/profile/dashboard?employeeId=1");
+    assertNull(mailer(sender).sendLearnerFailedExams("learner@example.com", List.of(
+        Map.of("name","小李","trainingId",1,"trainingName","培训甲","examEntryOpen",false),
+        Map.of("name","小李","trainingId",2,"trainingName","培训乙"))));
+    var captured = org.mockito.ArgumentCaptor.forClass(SimpleMailMessage.class);
+    verify(sender).send(captured.capture());
+    var text = captured.getValue().getText();
+    assertTrue(text.contains("培训甲"));
+    assertTrue(text.contains("培训乙"));
+    assertTrue(text.contains("我的培训"));
+    assertTrue(text.contains("查看详情"));
+    assertEquals(List.of("https://learn.example.org:58460/learner-login"),
+        text.lines().filter(line -> line.startsWith("http")).toList());
+  }
+
+  @Test void failedExamForwardingUsesSeparateSubjectAndAttachment() throws Exception {
+    var sender = mock(JavaMailSender.class);
+    var message = new MimeMessage(Session.getInstance(new Properties()));
+    when(sender.createMimeMessage()).thenReturn(message);
+    assertTrue(mailer(sender).sendFailedExamsRoster(List.of("a@example.com"), new byte[]{1}, 1).isEmpty());
+    verify(sender).send(message);
+    assertEquals("【e-learning】考试未通过人员清单",message.getSubject());
+    var parts = (jakarta.mail.Multipart) message.getContent();
+    assertEquals("考试未通过人员清单.xlsx",jakarta.mail.internet.MimeUtility.decodeText(
+        parts.getBodyPart(parts.getCount()-1).getFileName()));
+  }
+
   @Test void usesBrowserSiteAcrossTemplatesBehindProxy() {
     var sender = mock(JavaMailSender.class);
     var mailer = mailer(sender);

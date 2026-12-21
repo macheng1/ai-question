@@ -7,6 +7,7 @@ import java.time.LocalDateTime;
 import java.util.*;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import com.aiquestion.repository.RepositoryRows;
 import com.aiquestion.repository.TrainingReminderRepository;
 
 @Service
@@ -41,7 +42,7 @@ public class TrainingReminderService {
 
     static LocalDateTime time(Object value) {
         if (value instanceof Timestamp t)
-            return com.aiquestion.repository.RepositoryRows.localDateTime(t);
+            return RepositoryRows.localDateTime(t);
         if (value instanceof LocalDateTime t)
             return t;
         return null;
@@ -54,7 +55,7 @@ public class TrainingReminderService {
 
     public Preview preview(long id, long owner) {
         trainings.requirePublished(id, owner);
-        var course = com.aiquestion.repository.RepositoryRows.one(persistence.findTrainingDeadline(id));
+        var course = RepositoryRows.one(persistence.findTrainingDeadline(id));
         return new Preview(UUID.randomUUID().toString(), display(course.get("end_at")), display(course.get("exam_end_at")), mailer.configured(), recipients(id, owner, course, null));
     }
 
@@ -62,7 +63,7 @@ public class TrainingReminderService {
         var completed = logs.completedForReminder(id, employeeId);
         var withoutExamReminder = new HashSet<Long>();
         if (course.get("assessment_id") != null) {
-            for (var attempt : persistence.findParticipantsWithoutExamReminder(com.aiquestion.repository.RepositoryRows.nullableLong(course.get("assessment_id")), employeeId)) {
+            for (var attempt : persistence.findParticipantsWithoutExamReminder(RepositoryRows.nullableLong(course.get("assessment_id")), employeeId)) {
                 if (attempt.get("employee_id") instanceof Number employee)
                     withoutExamReminder.add(employee.longValue());
             }
@@ -88,7 +89,7 @@ public class TrainingReminderService {
         mailer.requireConfigured();
         var results = new ArrayList<SendResult>();
         for (long employee : new LinkedHashSet<>(request.employeeIds())) {
-            var course = com.aiquestion.repository.RepositoryRows.one(persistence.findTrainingDeadline(id));
+            var course = RepositoryRows.one(persistence.findTrainingDeadline(id));
             var recipient = recipients(id, owner, course, employee).stream().findFirst().orElse(null);
             if (recipient == null || !recipient.selectable()) {
                 results.add(new SendResult(employee, recipient == null ? "" : recipient.name(), "SKIPPED", "已完成、未逾期、不在有效范围或邮箱无效，已跳过"));
@@ -102,7 +103,8 @@ public class TrainingReminderService {
             }
             String status, message;
             try {
-                mailer.send(recipient.email(), recipient.name(), id, String.valueOf(course.get("name")), recipient.reasons(),
+                var reasons = TrainingReminderRules.learnerReasons(recipient.reasons(), RepositoryRows.booleanValue(course, "resultVisible"));
+                mailer.send(recipient.email(), recipient.name(), id, String.valueOf(course.get("name")), reasons,
                         Objects.toString(display(course.get("end_at")), "未设置").replace('T', ' '),
                         Objects.toString(display(course.get("exam_end_at")), "未关联或未设置").replace('T', ' '));
                 status = "SENT";

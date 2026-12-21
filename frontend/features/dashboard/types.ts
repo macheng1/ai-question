@@ -1,5 +1,5 @@
 export type DashboardTab =
-  "trainings" | "learnerHours" | "learners" | "incomplete" | "exams" | "logs";
+  "trainings" | "learnerHours" | "learners" | "incomplete" | "failedExams" | "exams" | "logs";
 export type DashboardStatus =
   "ALL" | "NOT_STARTED" | "IN_PROGRESS" | "COMPLETED" | "OVERDUE";
 export type DashboardFilters = {
@@ -43,18 +43,36 @@ export type DashboardRow = {
   learningStatus?: string;
   progress?: number;
   examStatus?: string;
+  resultVisible?: boolean;
   examName?: string;
   attemptCount?: number;
   attemptId?: number;
   score?: number | null;
   totalScore?: number;
+  passScore?: number | null;
   durationSeconds?: number | null;
+  pushedAt?: string | null;
   startedAt?: string;
   completedAt?: string;
   submittedAt?: string;
   missingDuration?: number;
 };
+export type CompletionTraining = { id: number; name: string };
+export type CompletionPage = {
+  rows: {
+    employeeId: number;
+    name: string;
+    departmentName?: string;
+    completed: CompletionTraining[];
+    pending: CompletionTraining[];
+  }[];
+  total: number;
+  page: number;
+  pageSize: number;
+  maxAssigned: number;
+};
 export type DashboardData = {
+  completion?: CompletionPage;
   overview: {
     trainingCount: number;
     assigned: number;
@@ -64,6 +82,7 @@ export type DashboardData = {
     studiedHours: number;
     examAssigned: number;
     passed: number;
+    failedExams: number;
     overdue: number;
     missingDuration: number;
     completionRate: number | null;

@@ -10,7 +10,7 @@ import java.util.List;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
-@RequestMapping("/management/dashboard/{scope:overdue|incomplete}")
+@RequestMapping("/management/dashboard/{scope:overdue|incomplete|failedExams}")
 public class OverdueRosterController {
   private final RosterMailService service;
 

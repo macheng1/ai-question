@@ -33,22 +33,35 @@ public class RosterMailService {
     return row.get("trainingId") + "-" + row.get("employeeId");
   }
 
+  static boolean supports(String scope) {
+    return "incomplete".equals(scope) || "overdue".equals(scope) || "failedExams".equals(scope);
+  }
+
   public List<String> keys(String scope, long owner, Selection selection) {
     return roster(scope, owner, selection).stream().map(RosterMailService::key).toList();
   }
 
   public List<TrainingReminderMailer.Failure> email(String scope, long owner, Selection selection) throws IOException {
     var rows = selectedRows(scope, owner, selection);
+    if ("failedExams".equals(scope))
+      return mailer.sendFailedExamsRoster(selection.recipients(), DashboardLogExporter.writeFailedExams(rows), rows.size());
     if ("incomplete".equals(scope))
       return mailer.sendIncompleteRoster(selection.recipients(), DashboardLogExporter.writeRoster(rows), rows.size());
     return mailer.sendOverdueRoster(selection.recipients(), DashboardLogExporter.writeOverdue(rows), rows.size());
   }
 
-  public record NotifyResult(int sent, int missingEmail, int failed, int unknown, List<String> unsentKeys, List<NotifyFailure> failures) {}
+  public record NotifyResult(int sent, int missingEmail, int failed, int unknown, int skippedUnpublished,
+                             List<String> unsentKeys, List<NotifyFailure> failures) {}
   public record NotifyFailure(long employeeId, String name, String reason) {}
 
   public NotifyResult notifyLearners(String scope, long owner, Selection selection) {
-    var rows = selectedRows(scope, owner, selection);
+    var selected = selectedRows(scope, owner, selection);
+    // 先校验完整选择，再逐场检查公布设置。同一学员的其他已公布考试仍可合并通知。
+    var rows = "failedExams".equals(scope)
+        ? selected.stream().filter(row -> Boolean.TRUE.equals(row.get("resultVisible"))).toList()
+        : selected;
+    int skippedUnpublished = selected.size() - rows.size();
+    if (rows.isEmpty()) return new NotifyResult(0, 0, 0, 0, skippedUnpublished, List.of(), List.of());
     var groups = rows.stream().collect(java.util.stream.Collectors.groupingBy(row -> ((Number) row.get("employeeId")).longValue()));
     var emails = dashboard.learnerEmails(owner, groups.keySet());
     var unsent = new java.util.ArrayList<String>();
@@ -61,8 +74,11 @@ public class RosterMailService {
         missing++;
         failures.add(new NotifyFailure(group.getKey(), String.valueOf(personal.get(0).get("name")), "学员未填写有效邮箱"));
       } else {
-        var issue = "incomplete".equals(scope)
-            ? mailer.sendLearnerIncomplete(email, personal) : mailer.sendLearnerOverdue(email, personal);
+        var issue = switch (scope) {
+          case "incomplete" -> mailer.sendLearnerIncomplete(email, personal);
+          case "failedExams" -> mailer.sendLearnerFailedExams(email, personal);
+          default -> mailer.sendLearnerOverdue(email, personal.stream().map(RosterMailService::learnerOverdueRow).toList());
+        };
         if (issue == null) { sent++; continue; }
         failures.add(new NotifyFailure(group.getKey(), String.valueOf(personal.get(0).get("name")), issue.reason()));
         if (issue.uncertain()) { unknown++; continue; }
@@ -70,10 +86,21 @@ public class RosterMailService {
       }
       personal.forEach(row -> unsent.add(key(row)));
     }
-    return new NotifyResult(sent, missing, failed, unknown, unsent, failures);
+    return new NotifyResult(sent, missing, failed, unknown, skippedUnpublished, unsent, failures);
+  }
+
+  private static Map<String,Object> learnerOverdueRow(Map<String,Object> row) {
+    if (!(row.get("overdueReasons") instanceof List<?> reasons) || Boolean.TRUE.equals(row.get("resultVisible"))) return row;
+    var copy = new java.util.LinkedHashMap<>(row);
+    copy.put("overdueReasons", TrainingReminderRules.learnerReasons(reasons, false));
+    return copy;
   }
 
   private List<Map<String,Object>> roster(String scope, long owner, Selection s) {
+    if (!supports(scope)) throw new BusinessException(ErrorCode.BAD_REQUEST, "名单类型无效");
+    if ("failedExams".equals(scope))
+      return dashboard.exportFailedExams(owner, s.start(), s.end(), s.inviteStart(), s.inviteEnd(), s.trainingId(),
+          s.departmentId(), s.category(), s.employeeId());
     if ("incomplete".equals(scope))
       return dashboard.exportRoster(owner, s.start(), s.end(), s.inviteStart(), s.inviteEnd(), s.trainingId(),
           s.departmentId(), s.category(), "ALL", s.employeeId());
@@ -83,7 +110,11 @@ public class RosterMailService {
 
   private List<Map<String,Object>> selectedRows(String scope, long owner, Selection selection) {
     if (selection.records() == null || selection.records().isEmpty())
-      throw new BusinessException(ErrorCode.BAD_REQUEST, "incomplete".equals(scope) ? "请选择未完成记录" : "请选择逾期记录");
+      throw new BusinessException(ErrorCode.BAD_REQUEST, switch (scope) {
+        case "incomplete" -> "请选择未完成记录";
+        case "failedExams" -> "请选择考试未通过记录";
+        default -> "请选择逾期记录";
+      });
     var selected = new HashSet<>(selection.records());
     var rows = roster(scope, owner, selection).stream().filter(row -> selected.contains(key(row))).toList();
     if (rows.size() != selected.size())

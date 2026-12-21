@@ -29,6 +29,26 @@ class DashboardServiceTest {
   }
 
   @Test
+  void onlyIncompleteAndLogRowsIncludeThePushTimeInListsAndExports() {
+    var repo = mock(DashboardRepository.class);
+    var service = new DashboardService(repo);
+    var push = Instant.parse("2026-12-10T15:59:59.999Z");
+    var item = row();
+    item.put("completedUnits", 0L);
+    item.put("pushedAt", push.toEpochMilli());
+    when(repo.rows(eq(1L), any())).thenReturn(List.of(item));
+    for (String tab : List.of("incomplete", "logs")) {
+      var result = service.load(1, null, null, null, null, null, tab, "ALL", 1, 10);
+      assertEquals(push.toString(), result.rows().get(0).get("pushedAt"));
+    }
+    assertEquals(push.toString(), service.exportLogs(1, null, null, null, null, null, "ALL").get(0).get("pushedAt"));
+    assertEquals(push.toString(), service.exportRoster(1, null, null, null, null, null, "ALL").get(0).get("pushedAt"));
+    service.load(1, null, null, null, null, null, "learners", "ALL", 1, 10);
+    verify(repo, times(4)).rows(eq(1L), argThat(f -> Boolean.TRUE.equals(f.get("includePushTime"))));
+    verify(repo).rows(eq(1L), argThat(f -> !f.containsKey("includePushTime")));
+  }
+
+  @Test
   void dateFilterUsesDatabaseLocalDayBoundaries() {
     var repo = mock(DashboardRepository.class);
     when(repo.rows(eq(1L), any())).thenReturn(List.of());
@@ -137,6 +157,85 @@ class DashboardServiceTest {
         new DashboardService(repo).load(1, null, null, null, null, null, "learners", "ALL", 1, 10);
     assertEquals(1, result.overview().completed());
     assertEquals(0, result.overview().overdue());
+  }
+
+  @Test
+  void failedExamsCountOnlyLatestGradedFailuresIndependentOfTrainingAndExpiry() {
+    var repo = mock(DashboardRepository.class);
+    var service = new DashboardService(repo);
+    var rows = new ArrayList<Map<String, Object>>();
+    rows.add(row()); // 无考试
+    for (String status : List.of("NOT_STARTED", "IN_PROGRESS", "PENDING_REVIEW", "SUBMITTED", "SUBMITTED")) {
+      var item = row();
+      item.put("trainingId", 10L + rows.size());
+      item.put("assessmentId", 20L + rows.size());
+      if (!"NOT_STARTED".equals(status)) {
+        item.put("attemptId", 30L + rows.size());
+        item.put("attemptStatus", status);
+        item.put("passed", rows.size() == 4);
+        item.put("score", rows.size() == 4 ? 100 : 0);
+      }
+      rows.add(item);
+    }
+    when(repo.rows(eq(1L), any())).thenReturn(rows);
+    var result = service.load(1, null, null, null, null, null, "failedExams", "ALL", 1, 10);
+    assertEquals(5, result.overview().examAssigned());
+    assertEquals(1, result.overview().passed());
+    assertEquals(1, result.overview().failedExams());
+    assertEquals(1, result.total());
+    assertEquals(0, result.rows().get(0).get("score"));
+    assertEquals("COMPLETED", result.rows().get(0).get("status"));
+    assertEquals("FAILED", result.rows().get(0).get("examStatus"));
+    var retry = rows.get(rows.size() - 1);
+    retry.put("firstSubmittedAt", LocalDateTime.of(2026, 10, 1, 9, 0));
+    retry.put("examEnd", LocalDateTime.of(2026, 10, 2, 9, 0));
+    retry.put("attemptId", 100L);
+    for (String status : List.of("IN_PROGRESS", "PENDING_REVIEW", "SUBMITTED")) {
+      retry.put("attemptStatus", status);
+      retry.put("passed", "SUBMITTED".equals(status));
+      var next = service.load(1, null, null, null, null, null, "failedExams", "ALL", 1, 10);
+      assertEquals(0, next.total());
+      assertEquals(0, next.overview().failedExams());
+      assertEquals(result.overview().completed(), next.overview().completed());
+    }
+    retry.put("passed", false);
+    assertEquals(1, service.load(1, null, null, null, null, null, "trainings", "ALL", 1, 10).overview().failedExams());
+  }
+
+  @Test
+  void failedExamsShareFiltersWithExportAndPaginateAfterSelection() {
+    var repo = mock(DashboardRepository.class);
+    var service = new DashboardService(repo);
+    var rows = new ArrayList<Map<String, Object>>();
+    for (long id = 1; id <= 14; id++) {
+      var item = row();
+      item.put("trainingId", id);
+      item.put("assessmentId", id);
+      item.put("attemptId", id);
+      item.put("attemptStatus", "SUBMITTED");
+      item.put("passed", id <= 2);
+      item.put("passScore", 80);
+      item.put("resultVisible", id % 2);
+      item.put("examEntryOpen", id % 2 == 0 ? 1 : 0);
+      rows.add(item);
+    }
+    when(repo.rows(eq(1L), any())).thenReturn(rows);
+    var day = LocalDate.of(2026, 12, 11);
+    var page = service.load(1, day, day, day, day, null, 4L, "安全", "failedExams", "ALL", 2, 10, 3L);
+    var exported = service.exportFailedExams(1, day, day, day, day, null, 4L, "安全", 3L);
+    assertEquals(12, page.total());
+    assertEquals(page.total(), page.overview().failedExams());
+    assertEquals(12, exported.size());
+    assertEquals(exported.subList(10, 12), page.rows());
+    assertEquals(80, page.rows().get(0).get("passScore"));
+    assertEquals(List.of(true, false), page.rows().stream().map(r -> r.get("resultVisible")).toList());
+    assertEquals(List.of(false, true), page.rows().stream().map(r -> r.get("examEntryOpen")).toList());
+    verify(repo, times(2)).rows(eq(1L), argThat(f -> f.get("departmentId").equals(4L)
+        && f.get("employeeId").equals(3L) && f.get("category").equals("安全")
+        && f.get("start").equals(day.atStartOfDay()) && f.get("inviteEnd").equals(day.plusDays(1).atStartOfDay())
+        && Boolean.TRUE.equals(f.get("includeExamDetails"))));
+    assertThrows(BusinessException.class, () ->
+        service.load(1, null, null, null, null, null, "failedExams", "NOT_STARTED", 1, 10));
   }
 
   @Test
@@ -279,6 +378,69 @@ class DashboardServiceTest {
     assertEquals(30, result.trend().size());
     assertEquals(Map.of("date", today.toString(), "count", 0L), result.trend().get(29));
     assertEquals(2L, result.trend().get(28).get("count"));
+  }
+
+  @Test
+  void completionSharesHoursQueryAndMatchesRosterIncludingUnstartedAndFailedSubmissions() {
+    var repo = mock(DashboardRepository.class);
+    var service = new DashboardService(repo);
+    var submitted = row();
+    submitted.put("name", "李明");
+    submitted.put("assessmentId", 6L);
+    submitted.put("attemptStatus", "SUBMITTED");
+    submitted.put("passed", false);
+    var pending = new HashMap<>(submitted);
+    pending.put("trainingId", 8L);
+    pending.put("trainingName", "安全培训");
+    pending.remove("sessionId");
+    pending.remove("attemptStatus");
+    pending.put("completedUnits", 0);
+    var done = row();
+    done.put("employeeId", 18L);
+    var rows = new ArrayList<>(List.of(submitted, pending, done));
+    for (long id = 20; id < 30; id++) {
+      var other = new HashMap<>(pending);
+      other.put("employeeId", id);
+      rows.add(other);
+    }
+    var inProgress = row();
+    inProgress.put("employeeId", 29L);
+    inProgress.put("completedUnits", 0);
+    rows.add(inProgress);
+    when(repo.rows(eq(1L), any())).thenReturn(rows);
+    var hours = service.load(1, null, null, null, null, null, null, null, "learnerHours", "ALL", 2, 10, null, 1);
+    verify(repo).rows(eq(1L), any());
+    assertEquals(12, hours.total());
+    assertEquals(2, hours.page());
+    var first = hours.completion();
+    assertEquals(11, first.total());
+    assertEquals(1, first.page());
+    assertEquals(29L, first.rows().get(0).employeeId());
+    assertEquals(2, first.rows().get(0).pending().size());
+    var mixed = first.rows().get(1);
+    assertEquals(3L, mixed.employeeId());
+    assertEquals(2L, mixed.completed().get(0).id());
+    assertEquals("安全培训", mixed.pending().get(0).name());
+    var last = service.load(1, null, null, null, null, null, null, null, "learnerHours", "ALL", 1, 10, null, 99).completion();
+    assertEquals(2, last.page());
+    assertEquals(1, last.rows().size());
+    assertEquals(first.maxAssigned(), last.maxAssigned());
+    var roster = service.load(1, null, null, null, null, null, "incomplete", "ALL", 1, 10);
+    assertNull(roster.completion());
+    assertEquals(roster.total(), first.rows().stream().mapToInt(r -> r.pending().size()).sum()
+        + last.rows().get(0).pending().size());
+  }
+
+  @Test
+  void completionHandlesEmptyAndInvalidPages() {
+    var repo = mock(DashboardRepository.class);
+    when(repo.rows(eq(1L), any())).thenReturn(List.of(row()));
+    var service = new DashboardService(repo);
+    var result = service.load(1, null, null, null, null, null, null, null, "learnerHours", "ALL", 1, 10, null, 2);
+    assertEquals(0, result.completion().total());
+    assertEquals(1, result.completion().page());
+    assertThrows(BusinessException.class, () -> service.load(1, null, null, null, null, null, null, null,
+        "learnerHours", "ALL", 1, 10, null, 0));
   }
 
   @Test

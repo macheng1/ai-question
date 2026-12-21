@@ -8,8 +8,10 @@ import { Checkbox, Modal } from "@douyinfe/semi-ui";
 import { IconDownload } from "@douyinfe/semi-icons";
 import { exportDashboardRows } from "../api";
 import { reportFilters } from "../report";
+import { notificationSummary, rosterScope, selectedLearnerCount, type LearnerNotificationResult } from "../roster";
 import { useCompactViewport } from "@/lib/hooks/useCompactViewport";
 import { formatStudyDuration, formatDuration } from "@/lib/duration";
+import { formatBeijingTime, pushTimeHint } from "@/lib/dateTime";
 import {
   Button,
   Card,
@@ -56,14 +58,6 @@ function statusTag(status?: string) {
   const key = status as keyof typeof colors;
   return <Tag color={colors[key] || "grey"}>{labels[key] || "—"}</Tag>;
 }
-function date(value?: string) {
-  return value
-    ? new Date(value).toLocaleString("zh-CN", {
-        timeZone: "Asia/Shanghai",
-        hour12: false,
-      })
-    : "—";
-}
 export function DashboardDetails({
   data,
   query,
@@ -81,33 +75,33 @@ export function DashboardDetails({
 }) {
   const compact = useCompactViewport();
   const [exporting, setExporting] = useState(false);
-  const overdueList = query.tab === "learners" && query.status === "OVERDUE";
-  const incomplete = query.tab === "incomplete";
-  const selectable = overdueList || incomplete;
-  const scope = incomplete ? "incomplete" : "overdue";
+  const scope = rosterScope(query);
+  const failedExams = scope === "failedExams";
+  const groupedRoster = scope === "incomplete" || failedExams;
   const [selected, setSelected] = useState<string[]>([]);
-  const learnerCount = new Set(selected.map(key => key.split("-")[1])).size;
+  const learnerCount = selectedLearnerCount(selected);
   const [selecting, setSelecting] = useState(false);
   const [emailOpen, setEmailOpen] = useState(false);
   const filters = reportFilters(query);
-  const [notifyFailures, setNotifyFailures] = useState<{ employeeId: number; name: string; reason: string }[]>([]);
+  const [notifyFailures, setNotifyFailures] = useState<LearnerNotificationResult["failures"]>([]);
   const activeList = useMountedRef();
   const [notifying, setNotifying] = useState(false);
   async function notifyLearners() {
-    if (notifying || !selected.length) return;
+    if (!scope || notifying || !selected.length) return;
     setNotifying(true);
     try {
-      const result = await sendMailJob<{ sent: number; missingEmail: number; failed: number; unknown: number; unsentKeys: string[]; failures: { employeeId: number; name: string; reason: string }[] }>(
+      const result = await sendMailJob<LearnerNotificationResult>(
         { kind: "NOTIFY", scope, selection: { ...filters, records: selected } },
         data => !activeList.current && data.failures.length > 0);
       setSelected(result.unsentKeys);
       setNotifyFailures(result.failures);
-      if (!result.failures.length) Toast.success(`发送成功，已通知 ${result.sent} 名学员`);
-      else Toast.warning(`已通知 ${result.sent} 人，缺少有效邮箱 ${result.missingEmail} 人，发送失败 ${result.failed} 人${result.unknown ? `，结果待确认 ${result.unknown} 人，请先核对收件情况` : ""}`);
+      const { level, message } = notificationSummary(result);
+      Toast[level](message);
     } catch (e) { Toast.error(e instanceof Error ? e.message : "发送失败"); }
     finally { setNotifying(false); }
   }
   async function selectAllRecords() {
+    if (!scope) return;
     setSelecting(true);
     try {
       setSelected(await apiClient.get<string[]>(`/management/dashboard/${scope}/keys`, filters));
@@ -193,10 +187,42 @@ export function DashboardDetails({
           { title: summaryHeader("培训场次", "该学员在当前筛选范围内被安排的培训场数。"), dataIndex: "assigned", width: 150 },
           { title: summaryHeader("有效学时", "合计该学员在这些培训中看视频和阅读材料的有效时间。"), width: 160,
             render: (_, row) => formatStudyDuration(row.studiedHours) },
+        ] : failedExams ? [
+          { title: "姓名", dataIndex: "name", width: 110 },
+          { title: "部门", width: 130, render: (_, row) => row.departmentName || "—" },
+          training,
+          { title: "考试名称", dataIndex: "examName", width: 200 },
+          {
+            title: "考试成绩",
+            width: 125,
+            render: (_, row) => row.score == null ? "—" : (
+              <span className="whitespace-nowrap tabular-nums text-slate-500">
+                <strong className="text-red-600">{row.score}</strong> / {row.totalScore ?? "—"}
+              </span>
+            ),
+          },
+          { title: "及格分", width: 90, render: (_, row) => row.passScore ?? "—" },
+          { title: "考试次数", width: 100, render: (_, row) => row.attemptCount == null ? "—" : `${row.attemptCount} 次` },
+          {
+            title: "考试状态",
+            width: 158,
+            render: (_, row) => (
+              <Space wrap>
+                {statusTag(row.examStatus)}
+                {row.resultVisible === false && <Tag color="grey">未公布</Tag>}
+              </Space>
+            ),
+          },
         ] : [
           { title: "姓名", dataIndex: "name", width: 110 },
           { title: "手机号", dataIndex: "phone", width: 140 },
           { title: "部门", dataIndex: "departmentName", width: 140 },
+          ...(query.tab === "incomplete" || query.tab === "logs" ? [{
+            title: summaryHeader("推送时间", pushTimeHint),
+            dataIndex: "pushedAt",
+            width: 190,
+            render: formatBeijingTime,
+          }] : []),
           ...(hideTraining ? [] : [training]),
           ...(query.tab === "exams"
             ? [
@@ -228,7 +254,7 @@ export function DashboardDetails({
                   title: "交卷时间",
                   width: 190,
                   render: (_: unknown, row: DashboardRow) =>
-                    date(row.submittedAt),
+                    formatBeijingTime(row.submittedAt),
                 },
               ]
             : [
@@ -286,13 +312,13 @@ export function DashboardDetails({
                         title: "开始学习",
                         width: 190,
                         render: (_: unknown, row: DashboardRow) =>
-                          date(row.startedAt),
+                          formatBeijingTime(row.startedAt),
                       },
                       {
                         title: "整体完成",
                         width: 190,
                         render: (_: unknown, row: DashboardRow) =>
-                          date(row.completedAt),
+                          formatBeijingTime(row.completedAt),
                       },
                       {
                         title: "考试分数",
@@ -328,6 +354,7 @@ export function DashboardDetails({
             <strong>
               {query.tab === "learnerHours" ? "学时汇总 · 按学员" : dashboardTabs.find((tab) => tab.key === query.tab)?.label}
             </strong>
+            {failedExams && <Tag color="red" className="ml-1">{data.total} 人次</Tag>}
             {query.tab === "logs" && (
               <StatHint
                 label="学习日志"
@@ -341,8 +368,10 @@ export function DashboardDetails({
               />
             )}
           </span>
-          <span className="ml-3 text-xs text-slate-500">
-            {hideTraining
+          <span className={`${failedExams ? "mt-1 block" : "ml-3"} text-xs text-slate-500`}>
+            {failedExams
+              ? "按最近一次考试记录统计，仅包含已判分且未通过的记录。通知学员时自动跳过未公布的成绩。"
+              : hideTraining
               ? "当前培训的学员学习及考试完成情况"
               : query.tab === "learnerHours" ? "每位学员一行，合计多场培训的有效学时"
               : query.tab === "exams"
@@ -351,14 +380,14 @@ export function DashboardDetails({
           </span>
         </div>
         <Space wrap>
-        {incomplete && selected.length > 0 && <span className="text-xs text-slate-500">已选 {selected.length} 条，按学员合并发送邮件</span>}
-        {selectable && <>
+        {groupedRoster && selected.length > 0 && <span className="text-xs text-slate-500">已选 {selected.length} 条，{failedExams ? `共 ${learnerCount} 名学员` : "按学员合并发送邮件"}</span>}
+        {scope && <>
           <Button loading={selecting} disabled={loading || notifying || selecting || !data.total} onClick={selectAllRecords}>选择全部 {data.total} 条</Button>
           {selected.length > 0 && <Button disabled={selecting || notifying} onClick={() => setSelected([])}>清空选择</Button>}
-          <Button theme="solid" loading={notifying} disabled={!selected.length || loading || notifying || selecting} onClick={notifyLearners}>通知学员（{incomplete ? learnerCount : selected.length}）</Button>
+          <Button theme="solid" loading={notifying} disabled={!selected.length || loading || notifying || selecting} onClick={notifyLearners}>通知学员{!failedExams && `（${groupedRoster ? learnerCount : selected.length}）`}</Button>
           <Button disabled={!selected.length || loading || notifying || selecting} onClick={() => setEmailOpen(true)}>转发名单</Button>
         </>}
-        {(query.tab === "logs" || query.tab === "incomplete") && (
+        {(query.tab === "logs" || groupedRoster) && (
           <Button icon={<IconDownload />} loading={exporting} disabled={loading || data.total === 0} onClick={handleExport}>
             导出 Excel
           </Button>
@@ -384,7 +413,7 @@ export function DashboardDetails({
       </div>
       <Table<DashboardRow>
         className="[&_.semi-table-pagination-outer]:!m-0 [&_.semi-table-pagination-outer]:flex-wrap [&_.semi-table-pagination-outer]:gap-3 [&_.semi-table-pagination-outer]:!px-4 [&_.semi-table-pagination-outer]:!py-4"
-        columns={selectable ? [{
+        columns={scope ? [{
           title: "选择", width: 64, render: (_: unknown, row: DashboardRow) => {
             const key = row.trainingId + "-" + row.employeeId;
             return <Checkbox aria-label={`选择 ${row.name} · ${row.trainingName}`} disabled={loading || notifying || selecting}
@@ -401,7 +430,7 @@ export function DashboardDetails({
         scroll={{
           x: `max(100%, ${columns.reduce(
             (sum, column) => sum + Number(column.width || 100),
-            selectable ? 64 : 0,
+            scope ? 64 : 0,
           )}px)`,
         }}
         pagination={{
@@ -414,7 +443,7 @@ export function DashboardDetails({
           onPageSizeChange: (pageSize) => onChange({ page: 1, pageSize }),
         }}
       />
-      {query.tab !== "incomplete" && query.tab !== "logs" && (
+      {!groupedRoster && query.tab !== "logs" && (
         <div className="border-t border-solid border-slate-100 px-4 py-3 text-xs leading-6 text-slate-500">
           <p className="m-0">
             <span className="font-medium text-slate-600">完成口径：</span>
@@ -423,7 +452,7 @@ export function DashboardDetails({
           <p className="m-0">未完成人员清单包含已分配培训的未开始和进行中学员。</p>
         </div>
       )}
-      {selectable && emailOpen && <OverdueEmailDialog scope={scope} records={selected} filters={filters} onClose={() => setEmailOpen(false)} />}
+      {scope && emailOpen && <OverdueEmailDialog scope={scope} records={selected} filters={filters} onClose={() => setEmailOpen(false)} />}
     </Card>
   );
 }

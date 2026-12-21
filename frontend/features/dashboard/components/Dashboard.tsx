@@ -1,6 +1,7 @@
 "use client";
 import { StatHint } from "./StatHint";
 import { formatStudyDuration } from "@/lib/duration";
+import { dateText } from "@/lib/dateTime";
 import { useEffect, useRef, useState } from "react";
 import {
   Banner,
@@ -23,6 +24,7 @@ import {
   IconClock,
   IconCheckList,
   IconHourglass,
+  IconClear,
   IconRefresh,
 } from "@douyinfe/semi-icons";
 import { getDashboard, getDashboardOptions, exportDashboardReport } from "../api";
@@ -34,6 +36,7 @@ import type {
   DashboardStatus,
 } from "../types";
 import { trainingCategories } from "@/features/trainings/api";
+import { LearnerCompletionChart } from "./LearnerCompletionChart";
 import { StudyHoursChart } from "./StudyHoursChart";
 import { DashboardCharts } from "./DashboardCharts";
 import { dashboardTabs, type DashboardView } from "../navigation";
@@ -47,9 +50,6 @@ const initialQuery: DashboardQuery = {
   page: 1,
   pageSize: 10,
 };
-function dateText(date: Date) {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-}
 export function Dashboard() {
   const [options, setOptions] = useState<DashboardOptions>({
     learners: [],
@@ -60,14 +60,19 @@ export function Dashboard() {
   const [draft, setDraft] = useState<DashboardFilters>({});
   const [view, setView] = useState<DashboardView>("overview");
   const [query, setQuery] = useState<DashboardQuery>(initialQuery);
-  const [data, setData] = useState<DashboardData>();
   // 翻页时保留清单勾选，切换筛选范围时重新挂载。
   const rosterKey = JSON.stringify([query.tab, query.status, reportFilters(query)]);
-  const [loadedKey, setLoadedKey] = useState("");
+  const [result, setResult] = useState<{ key: string; data: DashboardData }>();
+  // 切换页签到请求发起之间，不能把上一份清单当成新图表的数据。
+  const data = result?.key === rosterKey ? result.data : undefined;
   const [learnerHours, setLearnerHours] = useState<DashboardData>();
   const [hoursPage, setHoursPage] = useState(1);
+  const [completionPage, setCompletionPage] = useState(1);
+  const [hoursError, setHoursError] = useState("");
+  const [hoursLoading, setHoursLoading] = useState(false);
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [fetching, setFetching] = useState(true);
+  const loading = fetching || (!!result && !data);
   const [refresh, setRefresh] = useState(0);
   const [detailQuery, setDetailQuery] = useState<DashboardQuery>();
   const [exporting, setExporting] = useState(false);
@@ -105,32 +110,51 @@ export function Dashboard() {
   }, [refresh]);
   useEffect(() => {
     let active = true;
-    setLoading(true);
+    setFetching(true);
     setError("");
-    const hoursQuery = { ...query, tab: "trainings" as const };
-    Promise.all([
-      getDashboard(view === "trainings" ? hoursQuery : query),
-      view === "trainings" ? getDashboard({ ...hoursQuery, tab: "learnerHours", page: hoursPage }) : undefined,
-    ]).then(([value, hours]) => {
+    setLearnerHours(undefined);
+    getDashboard(query)
+      .then((value) => {
         if (active) {
-          setData(value);
-          setLoadedKey(rosterKey);
-          setLearnerHours(hours);
+          setResult({ key: rosterKey, data: value });
         }
       })
       .catch((e) => {
         if (active) {
           setError(e instanceof Error ? e.message : "数据加载失败");
-          setData(undefined);
+          setResult(undefined);
         }
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (active) setFetching(false);
       });
     return () => {
       active = false;
     };
-  }, [query, refresh, view, hoursPage, rosterKey]);
+  }, [query, refresh, view, rosterKey]);
+
+  // 两张学员图共用一次查询，翻页不会触发培训学时请求。
+  useEffect(() => {
+    if (view !== "trainings") return;
+    let active = true;
+    setHoursLoading(true);
+    setHoursError("");
+    getDashboard({ ...query, tab: "learnerHours", page: hoursPage, completionPage })
+      .then(value => {
+        if (active) setLearnerHours(value);
+      })
+      .catch((e) => {
+        if (active) {
+          setLearnerHours(undefined);
+          setHoursError(e instanceof Error ? e.message : "学员统计加载失败");
+        }
+      })
+      .finally(() => {
+        if (active) setHoursLoading(false);
+      });
+    return () => { active = false; };
+  }, [query, refresh, view, hoursPage, completionPage]);
+
   const change = (value: Partial<DashboardQuery>) => {
     if (value.tab === "learners") {
       setDetailQuery({ ...query, ...value, tab: "learners", page: 1 });
@@ -143,6 +167,7 @@ export function Dashboard() {
     const next = dashboardTabs.find((tab) => tab.key === key)?.key;
     if (!next) return;
     setHoursPage(1);
+    setCompletionPage(1);
     setView(next);
     setQuery((previous) => ({
       ...previous,
@@ -220,7 +245,18 @@ export function Dashboard() {
           detail: `未开始 ${overview.notStarted} / 进行中 ${overview.inProgress}`,
           icon: <IconHourglass />,
           action: () => selectView("incomplete"),
-          warning: true,
+          accent: "#d97706",
+        },
+        {
+          label: personal ? "考试未通过场次" : "考试未通过人次",
+          tip: "按每位学员每场培训最近一次考试记录统计。仅计已出成绩且未通过的记录，未考试、考试中和待批阅不计入。点击数字查看清单。",
+          value: overview.failedExams == null ? "—" : String(overview.failedExams),
+          unit: personal ? "场" : "人次",
+          detail: "最近一次考试未通过",
+          icon: <IconClear />,
+          action: () => selectView("failedExams"),
+          accent: "#cf2529",
+          highlight: true,
         },
       ]
     : [];
@@ -252,7 +288,7 @@ export function Dashboard() {
         </Space>
       </div>
       <div className="overflow-x-auto">
-        <Tabs style={{ minWidth: 560 }} activeKey={view} onChange={selectView}>
+        <Tabs style={{ minWidth: 680 }} activeKey={view} onChange={selectView}>
           {dashboardTabs.filter((tab) => tab.key !== "learners").map((tab) => (
             <TabPane key={tab.key} itemKey={tab.key} tab={tab.label} />
           ))}
@@ -276,7 +312,7 @@ export function Dashboard() {
                 else setDraft(previous => ({ ...previous, inviteStart: undefined, inviteEnd: undefined }));
               }}
             />
-            <p className="mt-1 text-xs text-slate-500">按成功接收的批次创建时间筛选（北京时间）</p>
+            <p className="mt-1 text-xs text-slate-500">按学员成功推送时间筛选（北京时间），含部分成功批次中的成功记录</p>
           </div>
           <div className="min-w-0">
             <div className="mb-2 text-sm">培训时间</div>
@@ -390,6 +426,7 @@ export function Dashboard() {
               loading={loading}
               onClick={() => {
                 setHoursPage(1);
+                setCompletionPage(1);
                 setQuery({
                   ...draft,
                   tab: query.tab,
@@ -406,6 +443,7 @@ export function Dashboard() {
               onClick={() => {
                 setDraft({});
                 setHoursPage(1);
+                setCompletionPage(1);
                 setQuery({
                   ...initialQuery,
                   tab: query.tab,
@@ -443,7 +481,7 @@ export function Dashboard() {
           <Button onClick={() => setRefresh((value) => value + 1)}>重试</Button>
         </Banner>
       )}
-      {loading && !(view === "incomplete" && loadedKey === rosterKey && data) ? (
+      {loading && !((view === "incomplete" || view === "failedExams") && data) ? (
         <Skeleton
           loading
           placeholder={
@@ -457,13 +495,18 @@ export function Dashboard() {
         <>
           {view === "overview" ? (
             <>
-              <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 2xl:grid-cols-6">
+              <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-7">
                 {metrics.map((metric) => (
-                  <Card key={metric.label} bodyStyle={{ padding: 16 }}>
+                  <Card
+                    key={metric.label}
+                    className="min-w-0"
+                    bodyStyle={{ padding: 14 }}
+                    style={metric.highlight ? { backgroundColor: "#fff5f5", borderColor: "#ffd0ce" } : undefined}
+                  >
                     <div className="mb-2 flex items-center gap-2 text-sm">
                       <span
                         style={{
-                          color: metric.warning ? "#d97706" : "#28856c",
+                          color: metric.accent ?? "#28856c",
                         }}
                       >
                         {metric.icon}
@@ -477,12 +520,13 @@ export function Dashboard() {
                         aria-label={`查看${metric.label}明细`}
                         onClick={metric.action}
                         style={{
-                          color: metric.warning ? "#d97706" : "#183f35",
+                          color: metric.accent ?? "#183f35",
                           height: "auto",
                           padding: "4px 0",
+                          maxWidth: "100%",
                         }}
                       >
-                        <span className="text-2xl font-semibold">
+                        <span className={`font-semibold ${metric.value.length > 7 ? "whitespace-normal break-words text-left text-lg leading-6" : "text-2xl"}`}>
                           {metric.value}
                         </span>
                         <span className="ml-1 text-xs">{metric.unit}</span>
@@ -512,7 +556,18 @@ export function Dashboard() {
           ) : view === "trainings" ? (
             <div className="grid items-start gap-4 xl:grid-cols-2">
               <StudyHoursChart totalHours={Math.max(data.overview.studiedHours, learnerHours?.overview.studiedHours ?? 0)} data={data} title="培训有效学时" tip="按培训统计，合计本场所有学员看视频和阅读材料的有效时长。" onPageChange={page => change({ page })} onTraining={training} />
-              {learnerHours && <StudyHoursChart totalHours={Math.max(data.overview.studiedHours, learnerHours.overview.studiedHours)} data={learnerHours} title="学员有效学时" tip="按学员统计，合计该学员在各场培训中看视频和阅读材料的有效时长。" onPageChange={setHoursPage} />}
+              {hoursError ? (
+                <Banner type="danger" description={hoursError} closeIcon={null}>
+                  <Button onClick={() => setRefresh(v => v + 1)}>重试</Button>
+                </Banner>
+              ) : hoursLoading && !learnerHours ? (
+                <Skeleton loading placeholder={<Skeleton.Paragraph rows={6} />} />
+              ) : learnerHours && <StudyHoursChart totalHours={Math.max(data.overview.studiedHours, learnerHours.overview.studiedHours)} data={learnerHours} title="学员有效学时" tip="按学员统计，合计该学员在各场培训中看视频和阅读材料的有效时长。" onPageChange={setHoursPage} />}
+              {learnerHours?.completion && (
+                <div className="xl:col-span-2 aria-busy:opacity-60" aria-busy={hoursLoading} inert={hoursLoading}>
+                  <LearnerCompletionChart key={learnerHours.completion.page} data={learnerHours.completion} onPageChange={setCompletionPage} />
+                </div>
+              )}
             </div>
           ) : (
             <DashboardDetails key={rosterKey} data={data} query={query} loading={loading} onChange={change} onTraining={training} />

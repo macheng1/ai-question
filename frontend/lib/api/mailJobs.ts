@@ -2,9 +2,13 @@ import { Toast } from "@douyinfe/semi-ui";
 import { apiClient } from "./client";
 import { createTraceId } from "./trace";
 
+export type RosterScope = "incomplete" | "overdue" | "failedExams";
+
 type Command =
   | { kind: "TRAINING"; trainingId: number; reminder: { requestId: string; employeeIds: number[] } }
-  | { kind: "NOTIFY" | "FORWARD"; scope: "incomplete" | "overdue"; selection: { records: string[]; recipients?: string[] } };
+  | { kind: "NOTIFY" | "FORWARD"; scope: RosterScope; selection: {
+      records: string[]; recipients?: string[]; inviteStart?: string; inviteEnd?: string;
+    } };
 type Job<T> = { state: "QUEUED" | "RUNNING" | "DONE" | "FAILED" | "UNKNOWN"; result?: T; error?: string };
 
 export function mailRequestId() {
@@ -13,10 +17,16 @@ export function mailRequestId() {
 
 // Keep only request IDs in storage. On an interrupted poll, the same selection resumes its task.
 function taskKey(command: Command) {
-  const data = JSON.stringify(command.kind === "TRAINING"
+  const parts: unknown[] = command.kind === "TRAINING"
     ? [command.kind, command.trainingId, [...new Set(command.reminder.employeeIds)].sort()]
     : [command.kind, command.scope, [...new Set(command.selection.records)].sort(),
-       [...new Set(command.selection.recipients?.map(email => email.trim().toLowerCase()))].sort()]);
+       [...new Set(command.selection.recipients?.map(email => email.trim().toLowerCase()))].sort()];
+  // 仅未完成名单附件展示筛选范围内的最近推送时间。未筛日期时沿用原任务键。
+  if (command.kind === "FORWARD" && command.scope === "incomplete") {
+    const { inviteStart, inviteEnd } = command.selection;
+    if (inviteStart || inviteEnd) parts.push(inviteStart || "", inviteEnd || "");
+  }
+  const data = JSON.stringify(parts);
   let a = 5381, b = 0;
   for (let i = 0; i < data.length; i++) {
     a = Math.imul(a, 33) ^ data.charCodeAt(i);
