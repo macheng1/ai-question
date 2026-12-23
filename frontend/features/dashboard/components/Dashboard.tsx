@@ -2,7 +2,7 @@
 import { StatHint } from "./StatHint";
 import { formatStudyDuration } from "@/lib/duration";
 import { dateText } from "@/lib/dateTime";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Banner,
   Button,
@@ -59,17 +59,21 @@ export function Dashboard() {
   const [optionsError, setOptionsError] = useState("");
   const [draft, setDraft] = useState<DashboardFilters>({});
   const [view, setView] = useState<DashboardView>("overview");
-  const [query, setQuery] = useState<DashboardQuery>(initialQuery);
+  // 两个分页独立，只共享已点击查询的筛选条件。
+  const [filters, setFilters] = useState<DashboardFilters>({});
+  const [listQuery, setListQuery] = useState(initialQuery);
+  const query = useMemo(() => ({ ...filters, ...listQuery }), [filters, listQuery]);
   // 翻页时保留清单勾选，切换筛选范围时重新挂载。
   const rosterKey = JSON.stringify([query.tab, query.status, reportFilters(query)]);
   const [result, setResult] = useState<{ key: string; data: DashboardData }>();
   // 切换页签到请求发起之间，不能把上一份清单当成新图表的数据。
   const data = result?.key === rosterKey ? result.data : undefined;
-  const [learnerHours, setLearnerHours] = useState<DashboardData>();
-  const [hoursPage, setHoursPage] = useState(1);
-  const [completionPage, setCompletionPage] = useState(1);
-  const [hoursError, setHoursError] = useState("");
-  const [hoursLoading, setHoursLoading] = useState(false);
+  const [learnerResult, setLearnerResult] = useState<{ key: string; data: DashboardData }>();
+  const learnerData = learnerResult?.key === rosterKey ? learnerResult.data : undefined;
+  const [learnerPage, setLearnerPage] = useState(1);
+  const learnerPageSize = view === "incomplete" ? initialQuery.pageSize : query.pageSize;
+  const [learnerError, setLearnerError] = useState("");
+  const [learnerLoading, setLearnerLoading] = useState(false);
   const [error, setError] = useState("");
   const [fetching, setFetching] = useState(true);
   const loading = fetching || (!!result && !data);
@@ -112,7 +116,6 @@ export function Dashboard() {
     let active = true;
     setFetching(true);
     setError("");
-    setLearnerHours(undefined);
     getDashboard(query)
       .then((value) => {
         if (active) {
@@ -133,27 +136,30 @@ export function Dashboard() {
     };
   }, [query, refresh, view, rosterKey]);
 
-  // 两张学员图共用一次查询，翻页不会触发培训学时请求。
+  // 完成情况按筛选范围内的全部培训汇总，未完成明细本身不含已完成的培训。
   useEffect(() => {
-    if (view !== "trainings") return;
+    if (view !== "trainings" && view !== "incomplete") return;
     let active = true;
-    setHoursLoading(true);
-    setHoursError("");
-    getDashboard({ ...query, tab: "learnerHours", page: hoursPage, completionPage })
+    setLearnerLoading(true);
+    setLearnerError("");
+    getDashboard({
+      ...initialQuery, ...filters, tab: "learnerHours", pageSize: learnerPageSize,
+      ...(view === "incomplete" ? { completionPage: learnerPage } : { page: learnerPage }),
+    })
       .then(value => {
-        if (active) setLearnerHours(value);
+        if (active) setLearnerResult({ key: rosterKey, data: value });
       })
       .catch((e) => {
         if (active) {
-          setLearnerHours(undefined);
-          setHoursError(e instanceof Error ? e.message : "学员统计加载失败");
+          setLearnerResult(undefined);
+          setLearnerError(e instanceof Error ? e.message : "学员统计加载失败");
         }
       })
       .finally(() => {
-        if (active) setHoursLoading(false);
+        if (active) setLearnerLoading(false);
       });
     return () => { active = false; };
-  }, [query, refresh, view, hoursPage, completionPage]);
+  }, [filters, refresh, view, rosterKey, learnerPage, learnerPageSize]);
 
   const change = (value: Partial<DashboardQuery>) => {
     if (value.tab === "learners") {
@@ -161,15 +167,14 @@ export function Dashboard() {
       return;
     }
     if (value.tab) setView(value.tab);
-    setQuery((previous) => ({ ...previous, ...value }));
+    setListQuery((previous) => ({ ...previous, ...value }));
   };
   const selectView = (key: string) => {
     const next = dashboardTabs.find((tab) => tab.key === key)?.key;
     if (!next) return;
-    setHoursPage(1);
-    setCompletionPage(1);
+    setLearnerPage(1);
     setView(next);
-    setQuery((previous) => ({
+    setListQuery((previous) => ({
       ...previous,
       tab: next === "overview" ? "trainings" : next,
       status: "ALL",
@@ -186,6 +191,21 @@ export function Dashboard() {
       page: 1,
     });
   const overview = data?.overview;
+  const learnerChart = learnerError ? (
+    <Banner type="danger" description={learnerError} closeIcon={null}>
+      <Button onClick={() => setRefresh(v => v + 1)}>重试</Button>
+    </Banner>
+  ) : !learnerData ? (
+    <Skeleton loading placeholder={<Skeleton.Paragraph rows={6} />} />
+  ) : view === "incomplete" ? (
+    learnerData.completion && (
+      <div className="aria-busy:opacity-60" aria-busy={learnerLoading} inert={learnerLoading}>
+        <LearnerCompletionChart key={learnerData.completion.page} data={learnerData.completion} onPageChange={setLearnerPage} />
+      </div>
+    )
+  ) : (
+    <StudyHoursChart totalHours={Math.max(overview?.studiedHours ?? 0, learnerData.overview.studiedHours)} data={learnerData} title="学员有效学时" tip="按学员统计，合计该学员在各场培训中看视频和阅读材料的有效时长。" onPageChange={setLearnerPage} />
+  );
   const learner = options.learners?.find((item) => item.id === query.employeeId);
   const personal = query.employeeId != null;
   const metrics = overview
@@ -312,7 +332,6 @@ export function Dashboard() {
                 else setDraft(previous => ({ ...previous, inviteStart: undefined, inviteEnd: undefined }));
               }}
             />
-            <p className="mt-1 text-xs text-slate-500">按学员成功推送时间筛选（北京时间），含部分成功批次中的成功记录</p>
           </div>
           <div className="min-w-0">
             <div className="mb-2 text-sm">培训时间</div>
@@ -425,10 +444,9 @@ export function Dashboard() {
               type="primary"
               loading={loading}
               onClick={() => {
-                setHoursPage(1);
-                setCompletionPage(1);
-                setQuery({
-                  ...draft,
+                setLearnerPage(1);
+                setFilters({ ...draft });
+                setListQuery({
                   tab: query.tab,
                   status: query.status,
                   page: 1,
@@ -442,9 +460,9 @@ export function Dashboard() {
               disabled={loading}
               onClick={() => {
                 setDraft({});
-                setHoursPage(1);
-                setCompletionPage(1);
-                setQuery({
+                setLearnerPage(1);
+                setFilters({});
+                setListQuery({
                   ...initialQuery,
                   tab: query.tab,
                   pageSize: query.pageSize,
@@ -555,22 +573,14 @@ export function Dashboard() {
             </>
           ) : view === "trainings" ? (
             <div className="grid items-start gap-4 xl:grid-cols-2">
-              <StudyHoursChart totalHours={Math.max(data.overview.studiedHours, learnerHours?.overview.studiedHours ?? 0)} data={data} title="培训有效学时" tip="按培训统计，合计本场所有学员看视频和阅读材料的有效时长。" onPageChange={page => change({ page })} onTraining={training} />
-              {hoursError ? (
-                <Banner type="danger" description={hoursError} closeIcon={null}>
-                  <Button onClick={() => setRefresh(v => v + 1)}>重试</Button>
-                </Banner>
-              ) : hoursLoading && !learnerHours ? (
-                <Skeleton loading placeholder={<Skeleton.Paragraph rows={6} />} />
-              ) : learnerHours && <StudyHoursChart totalHours={Math.max(data.overview.studiedHours, learnerHours.overview.studiedHours)} data={learnerHours} title="学员有效学时" tip="按学员统计，合计该学员在各场培训中看视频和阅读材料的有效时长。" onPageChange={setHoursPage} />}
-              {learnerHours?.completion && (
-                <div className="xl:col-span-2 aria-busy:opacity-60" aria-busy={hoursLoading} inert={hoursLoading}>
-                  <LearnerCompletionChart key={learnerHours.completion.page} data={learnerHours.completion} onPageChange={setCompletionPage} />
-                </div>
-              )}
+              <StudyHoursChart totalHours={Math.max(data.overview.studiedHours, learnerData?.overview.studiedHours ?? 0)} data={data} title="培训有效学时" tip="按培训统计，合计本场所有学员看视频和阅读材料的有效时长。" onPageChange={page => change({ page })} onTraining={training} />
+              {learnerChart}
             </div>
           ) : (
-            <DashboardDetails key={rosterKey} data={data} query={query} loading={loading} onChange={change} onTraining={training} />
+            <>
+              <DashboardDetails key={rosterKey} data={data} query={query} loading={loading} onChange={change} onTraining={training} />
+              {view === "incomplete" && learnerChart}
+            </>
           )}
         </>
       ) : !error ? (
