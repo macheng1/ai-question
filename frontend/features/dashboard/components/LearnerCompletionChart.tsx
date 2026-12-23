@@ -21,6 +21,9 @@ export function LearnerCompletionChart({ data, onPageChange }: {
   onPageChange: (page: number) => void;
 }) {
   const [detail, setDetail] = useState<{ name: string; segment: typeof segments[number]; items: CompletionTraining[] }>();
+  function openDetail(row: CompletionPage["rows"][number], segment: typeof segments[number]) {
+    setDetail({ name: row.name, segment, items: row[segment.key] });
+  }
   const columns = "grid grid-cols-[minmax(0,1fr)_52px_52px] items-center gap-x-2 sm:grid-cols-[minmax(110px,18%)_1fr_80px_80px]";
   return (
     <Card title={<span className="inline-flex items-center gap-1">学员培训完成情况
@@ -54,14 +57,19 @@ export function LearnerCompletionChart({ data, onPageChange }: {
                     if (!items.length) return null;
                     const title = `${row.name} · ${s.label} ${items.length} 场`;
                     return (
-                      <Popover key={s.key} position="top" trigger="hover" content={
+                      <Popover key={s.key} position="top" trigger="hover" mouseLeaveDelay={150} clickToHide content={
                         <div className="max-w-[min(320px,80vw)] p-4">
                           <div className="mb-2 font-semibold">{title}</div>
                           <TrainingList items={items.slice(0, 5)} />
-                          {items.length > 5 && <div className="mt-2 text-xs text-slate-500">点击查看全部 {items.length} 场</div>}
+                          {items.length > 5 && (
+                            <button type="button" onClick={() => openDetail(row, s)}
+                              className="mt-2 block w-full cursor-pointer rounded py-1 text-left text-sm font-medium text-teal-800 hover:underline">
+                              点击查看全部 {items.length} 场
+                            </button>
+                          )}
                         </div>
                       }>
-                        <button type="button" aria-label={title} onClick={() => setDetail({ name: row.name, segment: s, items })}
+                        <button type="button" aria-label={title} onClick={() => openDetail(row, s)}
                           className={`h-full cursor-pointer border-0 p-0 hover:brightness-95 ${s.bar}`}
                           style={{ width: `${100 * items.length / data.maxAssigned}%` }} />
                       </Popover>
@@ -73,7 +81,7 @@ export function LearnerCompletionChart({ data, onPageChange }: {
                   const title = `${row.name} · ${s.label} ${items.length} 场`;
                   return <button key={s.key} type="button" disabled={!items.length} aria-label={`查看${title}`}
                     className={`rounded py-1 font-semibold tabular-nums enabled:cursor-pointer enabled:hover:underline disabled:text-slate-400 ${s.text}`}
-                    onClick={() => setDetail({ name: row.name, segment: s, items })}>{items.length}</button>;
+                    onClick={() => openDetail(row, s)}>{items.length}</button>;
                 })}
               </li>
             ))}
