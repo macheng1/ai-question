@@ -10,10 +10,17 @@ import org.apache.ibatis.annotations.Param;
 public interface NotificationRepository {
   record Item(String id, String batchCode, @JsonFormat(shape = JsonFormat.Shape.STRING) Instant pushedAt,
               int total, int created, int updated, int unchanged, int failed, String status, boolean read) {}
+  record Window(Instant start, Instant end) {}
+  record Summary(long total, long created, long updated, long unchanged, long failed,
+                 @JsonFormat(shape = JsonFormat.Shape.STRING) Instant pushedAt) {}
+
+  Summary summary(@Param("owner") long owner, @Param("window") Window window);
+
+  boolean hasUnread(@Param("owner") long owner, @Param("admin") long admin, @Param("window") Window window);
 
   long unreadCount(@Param("owner") long owner, @Param("admin") long admin);
 
-  List<String> unreadIds(@Param("owner") long owner, @Param("admin") long admin);
+  List<String> unreadIds(@Param("owner") long owner, @Param("admin") long admin, @Param("window") Window window);
 
   long total(@Param("owner") long owner);
 
@@ -24,5 +31,6 @@ public interface NotificationRepository {
 
   int markRead(@Param("owner") long owner, @Param("admin") long admin, @Param("id") long id);
 
-  int markAllRead(@Param("owner") long owner, @Param("admin") long admin, @Param("ids") List<Long> ids);
+  int markAllRead(@Param("owner") long owner, @Param("admin") long admin, @Param("ids") List<Long> ids,
+                  @Param("window") Window window);
 }

@@ -18,6 +18,24 @@ public class NotificationController {
   }
 
   // 当前管理员账号 ID 同时是企业 ID，两者均由管理端登录身份确定。
+  @GetMapping("/today")
+  public ApiResponse<NotificationService.Today> today() {
+    long admin = ManagementAccess.userId();
+    return ApiResponse.ok(service.today(admin, admin));
+  }
+
+  @GetMapping("/today/unread-count")
+  public ApiResponse<NotificationService.Unread> todayUnreadCount() {
+    long admin = ManagementAccess.userId();
+    return ApiResponse.ok(service.todayUnreadCount(admin, admin));
+  }
+
+  @PostMapping("/today/read")
+  public ApiResponse<NotificationService.Unread> markTodayRead(@RequestBody(required = false) ReadSelection selection) {
+    long admin = ManagementAccess.userId();
+    return ApiResponse.ok(service.markTodayRead(admin, admin, selection == null ? null : selection.ids()));
+  }
+
   @GetMapping("/unread-count")
   public ApiResponse<NotificationService.Unread> unreadCount() {
     long admin = ManagementAccess.userId();

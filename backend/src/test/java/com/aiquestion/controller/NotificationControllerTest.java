@@ -9,6 +9,7 @@ import com.aiquestion.common.BusinessException;
 import com.aiquestion.common.ErrorCode;
 import com.aiquestion.common.GlobalExceptionHandler;
 import com.aiquestion.repository.NotificationRepository;
+import com.aiquestion.repository.NotificationRepository.Window;
 import com.aiquestion.security.AccountIdentity;
 import com.aiquestion.security.AccountType;
 import com.aiquestion.security.ManagementAccess;
@@ -39,11 +40,33 @@ class NotificationControllerTest {
     when(accounts.requireAdministrator(null)).thenThrow(new BusinessException(ErrorCode.UNAUTHORIZED));
     when(accounts.requireAdministrator("Bearer learner")).thenThrow(new BusinessException(ErrorCode.FORBIDDEN));
     for (var request : List.of(get(URL), get(URL + "/unread-count"), get(URL + "/unread-ids"),
-        post(URL + "/9/read"), post(URL + "/read-all"))) {
+        post(URL + "/9/read"), post(URL + "/read-all"), get(URL + "/today"),
+        get(URL + "/today/unread-count"), post(URL + "/today/read"))) {
       mvc.perform(request).andExpect(status().isUnauthorized());
       mvc.perform(request.header("Authorization", "Bearer learner")).andExpect(status().isForbidden());
     }
     verifyNoInteractions(repository);
+  }
+
+  @Test void todayShowsOneNotificationAndMarksOnlyTheDisplayedSnapshot() throws Exception {
+    var pushedAt = Instant.parse("2026-12-24T09:30:00Z");
+    var summary = new NotificationRepository.Summary(10, 7, 0, 2, 1, pushedAt);
+    var ids = List.of("8", "9007199254740993");
+    when(repository.summary(eq(7L), any(Window.class))).thenReturn(summary);
+    when(repository.unreadIds(eq(7L), eq(7L), any(Window.class))).thenReturn(ids);
+    when(repository.hasUnread(eq(7L), eq(7L), any(Window.class))).thenReturn(true, false);
+    mvc.perform(get(URL + "/today/unread-count").header("Authorization", ADMIN))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.data.unreadCount").value(1));
+    mvc.perform(get(URL + "/today").header("Authorization", ADMIN).param("enterpriseId", "99"))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.data.summary.total").value(10))
+        .andExpect(jsonPath("$.data.summary.failed").value(1))
+        .andExpect(jsonPath("$.data.summary.pushedAt").value(pushedAt.toString()))
+        .andExpect(jsonPath("$.data.unreadCount").value(1))
+        .andExpect(jsonPath("$.data.unreadIds[1]").value(ids.get(1)));
+    mvc.perform(post(URL + "/today/read").header("Authorization", ADMIN).param("adminId", "99")
+        .contentType("application/json").content("{\"ids\":[\"8\",\"9007199254740993\"]}"))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.data.unreadCount").value(0));
+    verify(repository).markAllRead(eq(7L), eq(7L), eq(List.of(8L, 9007199254740993L)), any(Window.class));
   }
 
   @Test void listClampsToLastPageAndKeepsUnreadCountAcrossPages() throws Exception {
@@ -62,8 +85,8 @@ class NotificationControllerTest {
         .andExpect(jsonPath("$.data.rows[0].status").value("PARTIAL"))
         .andExpect(jsonPath("$.data.rows[0].failed").value(1))
         .andExpect(jsonPath("$.data.rows[0].read").value(true));
-    verify(repository, never()).markAllRead(anyLong(), anyLong(), anyList());
-    verify(repository, never()).unreadIds(anyLong(), anyLong());
+    verify(repository, never()).markAllRead(anyLong(), anyLong(), anyList(), any());
+    verify(repository, never()).unreadIds(anyLong(), anyLong(), any());
     verify(repository, never()).markRead(anyLong(), anyLong(), anyLong());
   }
 
@@ -78,6 +101,7 @@ class NotificationControllerTest {
   @Test void invalidPaginationAndIdsNeverReachStorage() throws Exception {
     for (var request : List.of(get(URL).param("page", "0"), get(URL).param("pageSize", "0"),
         get(URL).param("pageSize", "101"), post(URL + "/0/read"), post(URL + "/read-all"),
+        post(URL + "/today/read"), post(URL + "/today/read").contentType("application/json").content("{\"ids\":[0]}"),
         post(URL + "/read-all").contentType("application/json").content("{\"ids\":[]}"),
         post(URL + "/read-all").contentType("application/json").content("{\"ids\":[2,null]}"))) {
       mvc.perform(request.header("Authorization", ADMIN)).andExpect(status().isBadRequest());
@@ -90,8 +114,8 @@ class NotificationControllerTest {
     when(repository.markRead(7L, 7L, 9L)).thenReturn(1, 0);
     when(repository.exists(7L, 9L)).thenReturn(true);
     var selection = List.of(9007199254740993L);
-    when(repository.unreadIds(7L, 7L)).thenReturn(List.of("9007199254740993"));
-    when(repository.markAllRead(7L, 7L, selection)).thenReturn(1, 0);
+    when(repository.unreadIds(7L, 7L, null)).thenReturn(List.of("9007199254740993"));
+    when(repository.markAllRead(7L, 7L, selection, null)).thenReturn(1, 0);
     mvc.perform(get(URL + "/unread-count").header("Authorization", ADMIN))
         .andExpect(status().isOk()).andExpect(jsonPath("$.data.unreadCount").value(2));
     for (int i = 0; i < 2; i++) {
@@ -106,14 +130,14 @@ class NotificationControllerTest {
           .andExpect(status().isOk()).andExpect(jsonPath("$.data.unreadCount").value(i));
     }
     verify(repository, times(2)).markRead(7L, 7L, 9L);
-    verify(repository, times(2)).markAllRead(7L, 7L, selection);
+    verify(repository, times(2)).markAllRead(7L, 7L, selection, null);
   }
 
   @Test void largeSnapshotsAreWrittenInBoundedChunks() {
     var ids = java.util.stream.LongStream.rangeClosed(1L, 501L).boxed().toList();
     service.markAllRead(7L, 12L, ids);
-    verify(repository).markAllRead(7L, 12L, ids.subList(0, 500));
-    verify(repository).markAllRead(7L, 12L, List.of(501L));
+    verify(repository).markAllRead(7L, 12L, ids.subList(0, 500), null);
+    verify(repository).markAllRead(7L, 12L, List.of(501L), null);
     verify(repository).unreadCount(7L, 12L);
     verifyNoMoreInteractions(repository);
   }

@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
+import { renderToStaticMarkup } from "react-dom/server";
+import * as runtime from "react/jsx-runtime";
+import { formatBeijingTime } from "../lib/dateTime.ts";
 import { pollWhenVisible } from "../features/notifications/polling.ts";
 
 function load(file, mocks) {
@@ -60,69 +63,103 @@ async function mount(t, apiClient) {
   await flush();
   tree.children.props.onClick();
   await flush();
-  return { flush, list: () => tree.content.props };
+  return { flush, list: () => tree.content.props, bell: () => tree.children.props };
 }
 
-test("the open page refreshes even when a new batch replaces one read in this or another tab", async t => {
-  let current = "1";
-  const requests = [];
-  const ui = await mount(t, {
-    async get(url, params) {
-      requests.push(params?.page ?? url);
-      return { rows: [{ id: current, read: false }], unreadCount: 1 };
-    },
-    async post() { current = "2"; return { unreadCount: 1 }; },
-  });
-  assert.equal(ui.list().data.rows[0].id, "1");
-  await ui.list().onRead("1");
-  await ui.flush();
-  assert.equal(ui.list().data.rows[0].id, "2");
-  current = "3";
-  t.mock.timers.tick(60_000);
-  await ui.flush();
-  assert.equal(ui.list().data.rows[0].id, "3");
-  assert.deepEqual(requests, ["/management/notifications/unread-count", 1, 1, 1]);
+const path = "/management/notifications/today";
+const { NotificationList } = load("NotificationList.tsx", {
+  "react/jsx-runtime": runtime, "@douyinfe/semi-icons": { IconInbox: "i" },
+  "@douyinfe/semi-ui": {}, "@/lib/dateTime": { formatBeijingTime },
 });
 
-test("read-all retries the exact cross-page snapshot after a lost response", async t => {
-  const snapshot = ["9007199254740993", "5"];
-  const sends = [];
-  let reads = 0;
+function today(total, unreadIds, failed = 0) {
+  return {
+    summary: total ? { total, created: total - failed, unchanged: 0, updated: 0, failed, pushedAt: "2026-12-23T16:00:00Z" } : null,
+    unreadIds, unreadCount: unreadIds.length ? 1 : 0,
+  };
+}
+
+test("a single notification shows today's total, failures and most recent Beijing time", () => {
+  const data = today(10, ["1", "2", "3"], 1);
+  const html = renderToStaticMarkup(NotificationList({ data }));
+  assert.equal(html.match(/<button/g).length, 1);
+  assert.match(html, /今日共推送 10 条学员数据/);
+  assert.match(html, /1 条未读/);
+  assert.match(html, /成功 9 条/);
+  assert.match(html, /失败 1 条/);
+  assert.match(html, /2026\/12\/24 00:00:00/);
+  assert.doesNotMatch(html, /批次号|共 .* 批/);
+});
+
+test("unread count tracks a single message and an open summary refreshes even when the badge stays at 1", async t => {
+  let current = today(10, ["1", "2"]);
+  const requests = [];
   const ui = await mount(t, {
-    async get(url, params) {
-      if (url.endsWith("/unread-ids")) { reads++; return snapshot; }
-      return { rows: [{ id: snapshot[params?.page - 1], read: false }], unreadCount: 2 };
+    async get(url) {
+      requests.push(url);
+      return url.endsWith("/unread-count") ? { unreadCount: current.unreadCount } : current;
     },
     async post(url, body) {
+      requests.push([url, body]);
+      current = today(10, []);
+      return { unreadCount: 0 };
+    },
+  });
+  assert.match(ui.bell()["aria-label"], /1 条未读/);
+  await ui.list().onRead();
+  await ui.flush();
+  assert.match(ui.bell()["aria-label"], /0 条未读/);
+  assert.equal(ui.list().data.summary.total, 10);
+  assert.match(renderToStaticMarkup(NotificationList(ui.list())), /disabled=""/);
+  for (const total of [11, 12]) {
+    current = today(total, [String(total)]);
+    t.mock.timers.tick(60_000);
+    await ui.flush();
+    assert.equal(ui.list().data.summary.total, total);
+    assert.match(ui.bell()["aria-label"], /1 条未读/);
+  }
+  assert.deepEqual(requests, [path + "/unread-count", path, [path + "/read", { ids: ["1", "2"] }], path, path, path]);
+});
+
+test("reading and retrying only marks the displayed snapshot, including more than ten batches and large IDs", async t => {
+  const snapshot = Array.from({ length: 15 }, (_, i) => String(9007199254740993n + BigInt(i)));
+  const sends = [];
+  let current = today(15, snapshot);
+  const ui = await mount(t, {
+    async get() { return current; },
+    async post(url, body) {
       sends.push([url, body.ids]);
-      if (sends.length === 1) throw new Error("timeout after commit");
+      if (sends.length === 1) throw new Error("timeout");
+      current = today(16, ["42"]);
       return { unreadCount: 1 };
     },
   });
-  ui.list().onPage(2);
-  await ui.flush();
-  assert.equal(reads, 0);
-  await ui.list().onReadAll();
+  current = today(16, [...snapshot, "42"]);
+  await ui.list().onRead();
   await ui.flush();
   assert.match(ui.list().error, /标记已读失败/);
+  t.mock.timers.tick(60_000);
+  await ui.flush();
   await ui.list().onRetry();
   await ui.flush();
-  assert.equal(reads, 1);
-  assert.deepEqual(sends, Array(2).fill(["/management/notifications/read-all", snapshot]));
+  assert.deepEqual(sends, Array(2).fill([path + "/read", snapshot]));
+  assert.deepEqual(ui.list().data.unreadIds, ["42"]);
 });
 
-test("a changed snapshot requires refreshing the list without writing", async t => {
-  let writes = 0;
+test("after midnight a refresh removes yesterday's notification, badge and pending read error", async t => {
+  let current = today(10, ["1"]);
   const ui = await mount(t, {
-    async get(url) {
-      return url.endsWith("/unread-ids") ? ["2"] : { rows: [{ id: "1", read: false }], unreadCount: 1 };
-    },
-    async post() { writes++; },
+    async get() { return current; },
+    async post() { throw new Error("timeout"); },
   });
-  await ui.list().onReadAll();
+  await ui.list().onRead();
   await ui.flush();
-  assert.match(ui.list().error, /未读通知已变化/);
-  await ui.list().onRetry();
+  current = today(0, []);
+  t.mock.timers.tick(60_000);
   await ui.flush();
-  assert.equal(writes, 0);
+  assert.match(ui.bell()["aria-label"], /0 条未读/);
+  assert.equal(ui.list().error, "");
+  const html = renderToStaticMarkup(NotificationList(ui.list()));
+  assert.match(html, /今日暂无 HR 推送通知/);
+  assert.doesNotMatch(html, /共推送|<button/);
 });

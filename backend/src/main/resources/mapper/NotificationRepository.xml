@@ -13,11 +13,27 @@
     <include refid="readJoin"/>
     WHERE <include refid="terminal"/> AND r.batch_id IS NULL
   </sql>
+  <sql id="inWindow">
+    AND b.created_at &gt;= #{window.start} AND b.created_at &lt; #{window.end}
+  </sql>
+  <select id="summary" resultType="com.aiquestion.repository.NotificationRepository$Summary">
+    SELECT SUM(b.total_count) AS total, SUM(b.created_count) AS created,
+           SUM(b.updated_count) AS updated, SUM(b.unchanged_count) AS unchanged,
+           SUM(b.failed_count) AS failed, MAX(b.created_at) AS pushedAt
+    FROM pre_onboarding_batch b
+    WHERE <include refid="terminal"/> <include refid="inWindow"/>
+    HAVING COUNT(*) &gt; 0
+  </select>
+  <select id="hasUnread" resultType="boolean">
+    SELECT EXISTS(SELECT 1 <include refid="unreadBatches"/> <include refid="inWindow"/>)
+  </select>
   <select id="unreadCount" resultType="long">
     SELECT COUNT(*) <include refid="unreadBatches"/>
   </select>
   <select id="unreadIds" resultType="string">
-    SELECT CAST(b.id AS CHAR) <include refid="unreadBatches"/> ORDER BY b.id
+    SELECT b.id <include refid="unreadBatches"/>
+    <if test="window != null"><include refid="inWindow"/></if>
+    ORDER BY b.id
   </select>
   <select id="total" resultType="long">
     SELECT COUNT(*) FROM pre_onboarding_batch b WHERE <include refid="terminal"/>
@@ -48,6 +64,7 @@
     <include refid="insertRead"/>
     <include refid="readJoin"/>
     WHERE <include refid="terminal"/> AND r.batch_id IS NULL
+      <if test="window != null"><include refid="inWindow"/></if>
       AND b.id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
     ORDER BY b.id
     ON DUPLICATE KEY UPDATE admin_id = #{admin}
