@@ -90,35 +90,37 @@ type DayProps = {
 function DayRow({ row, today, busy, marking, onRead }: DayProps) {
   const { date, summary, unreadIds } = row;
   const unread = unreadIds.length > 0;
+  const succeeded = summary.total - summary.failed;
   const pushedAt = Date.parse(summary.pushedAt);
 
   return (
     <li>
       <button type="button" disabled={busy || !unread} onClick={() => onRead({ date, ids: unreadIds })}
         title={unread ? "点击标为已读" : undefined}
-        className={`block w-full border-0 px-4 py-3 text-left leading-5 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 ${unread
+        className={`block w-full border-0 px-4 py-3 text-left leading-5 tabular-nums focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 max-[360px]:px-3 ${unread
           ? "bg-blue-50/50 text-slate-900 enabled:cursor-pointer enabled:hover:bg-blue-50"
-          : "cursor-default bg-white text-slate-600"}`}>
-        <span className="flex items-center justify-between gap-2">
-          <span className={`flex flex-wrap items-baseline gap-x-2 ${unread ? "font-semibold" : ""}`}>
-            <time dateTime={date}>{date === today ? "今天" : date.replaceAll("-", "/")}</time>
+          : "cursor-default bg-white text-slate-700"}`}>
+        <span className="flex items-start justify-between gap-2">
+          <span className={`flex flex-wrap items-baseline gap-x-3 ${unread ? "font-semibold" : "font-medium"}`}>
+            <time dateTime={date} className="whitespace-nowrap">{date === today ? "今天" : date.replaceAll("-", "/")}</time>
             <span>共推送 {summary.total} 条学员数据</span>
           </span>
           {marking ? <Spin size="small" /> : unread
-            ? <span className="shrink-0 text-xs text-blue-700">标为已读</span>
-            : <span className="shrink-0 text-xs text-slate-500">已读</span>}
+            ? <span className="shrink-0 text-xs leading-5 text-blue-700">标为已读</span>
+            : <span className="shrink-0 text-xs leading-5 text-slate-500">已读</span>}
         </span>
-        {summary.failed > 0 && (
-          <span className="mt-1 flex gap-3 text-xs leading-5">
-            <span>成功 {summary.total - summary.failed} 条</span>
-            <span className="font-semibold text-red-600">失败 {summary.failed} 条</span>
+        <span className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5 text-slate-500">
+          <span className="flex flex-wrap gap-x-4">
+            <span className={`inline-flex items-center gap-1.5 whitespace-nowrap ${succeeded > 0 ? "text-emerald-700" : ""}`}>
+              <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
+              成功 {succeeded} 条
+            </span>
+            <span className={`inline-flex items-center gap-1.5 whitespace-nowrap ${summary.failed > 0 ? "font-semibold text-red-600" : ""}`}>
+              <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />
+              失败 {summary.failed} 条
+            </span>
           </span>
-        )}
-        <span className="mt-1 flex flex-wrap gap-x-3 text-xs leading-5 text-slate-600">
-          {summary.created > 0 && <span>新增 {summary.created}</span>}
-          {summary.unchanged > 0 && <span>已存在 {summary.unchanged}</span>}
-          {summary.updated > 0 && <span>更新 {summary.updated}</span>}
-          <span className="ml-auto text-slate-500">
+          <span className="ml-auto whitespace-nowrap">
             最近推送 <time dateTime={summary.pushedAt} title="北京时间">{Number.isFinite(pushedAt) ? beijingTime.format(pushedAt) : "—"}</time>
           </span>
         </span>

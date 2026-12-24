@@ -109,6 +109,23 @@ test("one row per date shows the latest Beijing time, totals and failures withou
   assert.doesNotMatch(html, /批次号|共 .* 批|<nav>/);
 });
 
+test("each day shows success and failure counts including zero and hides the employee breakdown", () => {
+  const history = day(yesterday, 9, [], 1);
+  Object.assign(history.summary, { created: 4, updated: 2, unchanged: 2 });
+  const data = page([day(today, 6, ["1"]), history, day("2026-12-22", 3, [], 3)]);
+  const html = renderToStaticMarkup(NotificationList({ data }));
+  const rows = Array.from(html.matchAll(/<li\b[^>]*>(.*?)<\/li>/gs), match =>
+    match[1].replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim());
+  assert.equal(rows.length, 3);
+  assert.match(rows[0], /今天.*共推送 6 条学员数据.*成功 6 条.*失败 0 条/);
+  assert.match(rows[1], /2026\/12\/23.*共推送 9 条学员数据.*成功 8 条.*失败 1 条/);
+  assert.match(rows[2], /2026\/12\/22.*共推送 3 条学员数据.*成功 0 条.*失败 3 条/);
+  for (const row of rows) {
+    assert.match(row, /最近推送 08:33:39/);
+    assert.doesNotMatch(row, /新增|更新|已存在/);
+  }
+});
+
 test("empty history does not show a daily row, actions or pagination", () => {
   const html = renderToStaticMarkup(NotificationList({ data: page([]) }));
   assert.match(html, /暂无 HR 推送通知/);
