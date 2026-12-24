@@ -16,12 +16,38 @@
   <sql id="inWindow">
     AND b.created_at &gt;= #{window.start} AND b.created_at &lt; #{window.end}
   </sql>
-  <select id="summary" resultType="com.aiquestion.repository.NotificationRepository$Summary">
+  <sql id="summaryQuery">
     SELECT SUM(b.total_count) AS total, SUM(b.created_count) AS created,
            SUM(b.updated_count) AS updated, SUM(b.unchanged_count) AS unchanged,
            SUM(b.failed_count) AS failed, MAX(b.created_at) AS pushedAt
     FROM pre_onboarding_batch b
-    WHERE <include refid="terminal"/> <include refid="inWindow"/>
+    WHERE <include refid="terminal"/>
+  </sql>
+  <!-- 数据源强制 MySQL 会话为 +08:00，按推送时间归日，与批次号中的生效日期无关。 -->
+  <sql id="pushDay">CAST(b.created_at AS DATE)</sql>
+  <select id="dailyStats" resultType="com.aiquestion.repository.NotificationRepository$DailyStats">
+    SELECT COUNT(DISTINCT <include refid="pushDay"/>) AS total,
+           COUNT(DISTINCT CASE WHEN r.batch_id IS NULL THEN <include refid="pushDay"/> END) AS unreadCount,
+           COUNT(*) AS batchCount,
+           COUNT(*) - COUNT(r.batch_id) AS unreadBatchCount
+    FROM pre_onboarding_batch b <include refid="readJoin"/>
+    WHERE <include refid="terminal"/>
+  </select>
+  <select id="dailyUnreadCount" resultType="long">
+    SELECT COUNT(DISTINCT <include refid="pushDay"/>) <include refid="unreadBatches"/>
+  </select>
+  <select id="dailySummaries" resultType="com.aiquestion.repository.NotificationRepository$Summary">
+    <include refid="summaryQuery"/>
+    GROUP BY <include refid="pushDay"/>
+    ORDER BY pushedAt DESC LIMIT #{pageSize} OFFSET #{offset}
+  </select>
+  <select id="unreadBatchesByDay" resultType="com.aiquestion.repository.NotificationRepository$UnreadBatch">
+    SELECT <include refid="pushDay"/> AS pushDay, b.id
+    <include refid="unreadBatches"/> <include refid="inWindow"/>
+    ORDER BY b.id
+  </select>
+  <select id="summary" resultType="com.aiquestion.repository.NotificationRepository$Summary">
+    <include refid="summaryQuery"/> <include refid="inWindow"/>
     HAVING COUNT(*) &gt; 0
   </select>
   <select id="hasUnread" resultType="boolean">

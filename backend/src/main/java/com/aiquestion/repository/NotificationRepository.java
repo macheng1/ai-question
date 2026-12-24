@@ -2,6 +2,7 @@ package com.aiquestion.repository;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -13,6 +14,18 @@ public interface NotificationRepository {
   record Window(Instant start, Instant end) {}
   record Summary(long total, long created, long updated, long unchanged, long failed,
                  @JsonFormat(shape = JsonFormat.Shape.STRING) Instant pushedAt) {}
+  record DailyStats(long total, long unreadCount, long batchCount, long unreadBatchCount) {}
+  record UnreadBatch(LocalDate pushDay, String id) {}
+
+  DailyStats dailyStats(@Param("owner") long owner, @Param("admin") long admin);
+
+  long dailyUnreadCount(@Param("owner") long owner, @Param("admin") long admin);
+
+  List<Summary> dailySummaries(@Param("owner") long owner, @Param("offset") long offset,
+                               @Param("pageSize") int pageSize);
+
+  List<UnreadBatch> unreadBatchesByDay(@Param("owner") long owner, @Param("admin") long admin,
+                                      @Param("window") Window window);
 
   Summary summary(@Param("owner") long owner, @Param("window") Window window);
 
