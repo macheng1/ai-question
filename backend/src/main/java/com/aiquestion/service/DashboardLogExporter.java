@@ -72,7 +72,7 @@ public final class DashboardLogExporter {
         examDuration(source.get("durationSeconds")), seconds};
   }
 
-  private static byte[] workbook(List<Map<String, Object>> rows, String sheetName, String[] headers,
+  static byte[] workbook(List<Map<String, Object>> rows, String sheetName, String[] headers,
       boolean formatProgress, java.util.function.Function<Map<String, Object>, Object[]> valuesFor) throws IOException {
     var workbook = new SXSSFWorkbook(200);
     workbook.setCompressTempFiles(true);
@@ -128,7 +128,7 @@ public final class DashboardLogExporter {
     return seconds instanceof Number n ? DurationText.hours(n.doubleValue() / 3600.0) : "—";
   }
 
-  private static String time(Object value) {
+  static String time(Object value) {
     if (value == null) return "—";
     var zone = ZoneId.of("Asia/Shanghai");
     LocalDateTime date;

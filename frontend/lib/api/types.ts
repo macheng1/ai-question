@@ -9,4 +9,4 @@ export type UploadOptions = {
   onProgress?: (progress: number, event: AxiosProgressEvent) => void;
   config?: AxiosRequestConfig;
 };
-export type DownloadOptions = { params?: Record<string, unknown>; filename?: string; config?: AxiosRequestConfig };
+export type DownloadOptions = { method?: "GET" | "POST"; data?: unknown; params?: Record<string, unknown>; filename?: string; config?: AxiosRequestConfig };

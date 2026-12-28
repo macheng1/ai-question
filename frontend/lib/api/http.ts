@@ -82,7 +82,10 @@ class HttpClient {
     return (await this.instance.post<T>(url, form, { headers: { "Content-Type": "multipart/form-data" } })).data;
   }
   async download(url: string, options: DownloadOptions = {}) {
-    const response = await this.instance.get<Blob>(url, { ...options.config, params: options.params, responseType: "blob" });
+    const response = await this.instance.request<Blob>({
+      ...options.config, url, method: options.method ?? "GET", params: options.params,
+      data: options.data, responseType: "blob",
+    });
     const filename = appendDownloadDate(extractFilename(response, options.filename ?? "download")); const objectUrl = URL.createObjectURL(response.data); const anchor = document.createElement("a"); anchor.href = objectUrl; anchor.download = filename; anchor.click(); URL.revokeObjectURL(objectUrl); return response.data;
   }
 }

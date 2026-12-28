@@ -1,5 +1,7 @@
 package com.aiquestion.controller;
 
+import com.aiquestion.service.DashboardFilters;
+
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -26,7 +28,7 @@ class DashboardRosterTest {
 
   @Test void notificationsUseFilteredRosterAndGroupByEmployee() throws Exception {
     var rows = List.of(row(1,7),row(2,7),row(1,8),row(1,9));
-    when(dashboard.exportRoster(4,null,null,null,null,null,5L,null,"ALL",null)).thenReturn(rows);
+    when(dashboard.exportRoster(4, DashboardFilters.of(null, null, null, null, null, 5L, null, null), "ALL")).thenReturn(rows);
     when(dashboard.learnerEmails(4,Set.of(7L,8L,9L))).thenReturn(Map.of(7L,"a@example.com",9L,"b@example.com"));
     when(mailer.sendLearnerIncomplete(eq("b@example.com"), anyList())).thenReturn(new TrainingReminderMailer.Failure("b@example.com","拒收",false));
     mvc.perform(get("/management/dashboard/incomplete/keys").param("departmentId","5"))
@@ -50,7 +52,7 @@ class DashboardRosterTest {
   @Test void failedExamsRespectFiltersAndSendOneMessagePerLearner() throws Exception {
     var rows = List.of(exam(1,7,true),exam(2,7,true),exam(1,8,true));
     var from = java.time.LocalDate.of(2026,12,1);
-    when(dashboard.exportFailedExams(4,null,null,from,null,null,5L,null,null)).thenReturn(rows);
+    when(dashboard.exportFailedExams(4, DashboardFilters.of(null, null, from, null, null, 5L, null, null))).thenReturn(rows);
     when(dashboard.learnerEmails(4,Set.of(7L,8L))).thenReturn(Map.of(7L,"a@example.com"));
     mvc.perform(get("/management/dashboard/failedExams/keys").param("departmentId","5").param("inviteStart","2026-12-01"))
         .andExpect(status().isOk()).andExpect(jsonPath("$.data", org.hamcrest.Matchers.contains("1-7","2-7","1-8")));
@@ -66,7 +68,7 @@ class DashboardRosterTest {
 
   @Test void notificationChecksVisibilityPerExamBeforeGroupingAndRetrying() throws Exception {
     var rows = List.of(exam(1,7,true),exam(2,7,false),exam(1,8,false),exam(2,9,true),exam(1,9,false));
-    when(dashboard.exportFailedExams(4,null,null,null,null,null,null,null,null)).thenReturn(rows);
+    when(dashboard.exportFailedExams(4, DashboardFilters.of(null, null, null, null, null, null, null, null))).thenReturn(rows);
     when(dashboard.learnerEmails(4,Set.of(7L,9L))).thenReturn(Map.of(7L,"a@example.com"));
     mvc.perform(post("/management/dashboard/failedExams/notify").contentType(MediaType.APPLICATION_JSON)
         .content("""
@@ -81,7 +83,7 @@ class DashboardRosterTest {
 
   @Test void unpublishedAndMissingVisibilityStayInAdminListButDoNotSend() throws Exception {
     var rows = List.of(exam(1,7,false),row(2,7));
-    when(dashboard.exportFailedExams(4,null,null,null,null,null,null,null,null)).thenReturn(rows);
+    when(dashboard.exportFailedExams(4, DashboardFilters.of(null, null, null, null, null, null, null, null))).thenReturn(rows);
     mvc.perform(get("/management/dashboard/failedExams/keys"))
         .andExpect(jsonPath("$.data", org.hamcrest.Matchers.contains("1-7","2-7")));
     mvc.perform(post("/management/dashboard/failedExams/notify").contentType(MediaType.APPLICATION_JSON)
@@ -96,7 +98,7 @@ class DashboardRosterTest {
   }
 
   @Test void failedExamsRejectStaleNotificationsAndForwardOnlySelectedRows() throws Exception {
-    when(dashboard.exportFailedExams(4,null,null,null,null,null,null,null,null))
+    when(dashboard.exportFailedExams(4, DashboardFilters.of(null, null, null, null, null, null, null, null)))
         .thenReturn(List.of(row(1,7),row(2,8)));
     for (String action : List.of("notify", "email")) {
       var ex = assertThrows(jakarta.servlet.ServletException.class, () -> mvc.perform(
@@ -125,7 +127,7 @@ class DashboardRosterTest {
     var reasons = List.of("培训逾期未完成", "考试逾期未通过");
     hidden.put("overdueReasons", reasons);
     visible.put("overdueReasons", reasons);
-    when(dashboard.overdueRows(4,null,null,null,null,null,null,null,null)).thenReturn(List.of(hidden,visible));
+    when(dashboard.overdueRows(4, DashboardFilters.of(null, null, null, null, null, null, null, null))).thenReturn(List.of(hidden,visible));
     when(dashboard.learnerEmails(4,Set.of(7L))).thenReturn(Map.of(7L,"a@example.com"));
     mvc.perform(post("/management/dashboard/overdue/notify").contentType(MediaType.APPLICATION_JSON)
         .content("""
@@ -138,7 +140,7 @@ class DashboardRosterTest {
   }
 
   @Test void timeoutIsNotSelectedForRetry() throws Exception {
-    when(dashboard.exportRoster(4,null,null,null,null,null,null,null,"ALL",null)).thenReturn(List.of(row(1,7)));
+    when(dashboard.exportRoster(4, DashboardFilters.of(null, null, null, null, null, null, null, null), "ALL")).thenReturn(List.of(row(1,7)));
     when(dashboard.learnerEmails(4,Set.of(7L))).thenReturn(Map.of(7L,"a@example.com"));
     when(mailer.sendLearnerIncomplete(anyString(),anyList())).thenReturn(new TrainingReminderMailer.Failure("a@example.com","待确认",true));
     mvc.perform(post("/management/dashboard/incomplete/notify").contentType(MediaType.APPLICATION_JSON)
@@ -156,7 +158,7 @@ class DashboardRosterTest {
   }
 
   @Test void forwardsOnlySelectedRecordsAndPreservesOverdueRoute() throws Exception {
-    when(dashboard.exportRoster(4,null,null,null,null,null,null,null,"ALL",null)).thenReturn(List.of(row(1,7),row(2,7)));
+    when(dashboard.exportRoster(4, DashboardFilters.of(null, null, null, null, null, null, null, null), "ALL")).thenReturn(List.of(row(1,7),row(2,7)));
     mvc.perform(post("/management/dashboard/incomplete/email").contentType(MediaType.APPLICATION_JSON)
         .content("""
             {"records":["2-7"],"recipients":["a@example.com"]}
@@ -167,7 +169,7 @@ class DashboardRosterTest {
       assertEquals(1,book.getSheetAt(0).getLastRowNum());
       assertEquals("培训2",book.getSheetAt(0).getRow(1).getCell(3).getStringCellValue());
     }
-    when(dashboard.overdueRows(4,null,null,null,null,null,null,null,null)).thenReturn(List.of(row(3,7)));
+    when(dashboard.overdueRows(4, DashboardFilters.of(null, null, null, null, null, null, null, null))).thenReturn(List.of(row(3,7)));
     when(dashboard.learnerEmails(4,Set.of(7L))).thenReturn(Map.of(7L,"a@example.com"));
     mvc.perform(post("/management/dashboard/overdue/notify").contentType(MediaType.APPLICATION_JSON)
         .content("{\"records\":[\"3-7\"]}")).andExpect(status().isOk());

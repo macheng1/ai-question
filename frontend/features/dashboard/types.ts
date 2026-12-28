@@ -1,12 +1,12 @@
 export type DashboardTab =
-  "trainings" | "learnerHours" | "learners" | "incomplete" | "failedExams" | "exams" | "logs";
+  "trainings" | "people" | "pendingPeople" | "learnerHours" | "learners" | "incomplete" | "failedExams" | "exams" | "logs";
 export type DashboardStatus =
-  "ALL" | "NOT_STARTED" | "IN_PROGRESS" | "COMPLETED" | "OVERDUE";
+  "ALL" | "NOT_STARTED" | "IN_PROGRESS" | "COMPLETED" | "PENDING" | "OVERDUE";
 export type DashboardFilters = {
   start?: string;
   end?: string;
-  inviteStart?: string;
-  inviteEnd?: string;
+  effectiveStart?: string;
+  effectiveEnd?: string;
   employeeId?: number;
   trainingId?: number;
   departmentId?: number;
@@ -32,6 +32,12 @@ export type DashboardRow = {
   employeeId?: number;
   phone?: string;
   departmentName?: string;
+  email?: string;
+  trainingStatus?: "NOT_STARTED" | "IN_PROGRESS" | "ENDED";
+  pending?: number;
+  pendingTrainingIds?: number[];
+  inProgress?: number;
+  notStarted?: number;
   sessionId?: number;
   assigned?: number;
   completed: number | boolean;
@@ -75,6 +81,12 @@ export type DashboardData = {
   completion?: CompletionPage;
   overview: {
     trainingCount: number;
+    assignedPeople: number;
+    completedPeople: number;
+    pendingPeople: number;
+    notStartedPeople: number;
+    inProgressPeople: number;
+    failedPeople: number;
     assigned: number;
     completed: number;
     notStarted: number;

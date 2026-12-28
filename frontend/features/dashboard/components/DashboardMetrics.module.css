@@ -1,0 +1,45 @@
+.container {
+  container-type: inline-size;
+}
+
+.cards {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.cards > :last-child {
+  grid-column: span 2;
+}
+
+/* 可用宽度随侧边栏变化。先展示四个清单入口，第二排展示三个比率和时长指标。 */
+@container (min-width: 680px) {
+  .cards {
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+  }
+
+  .cards > :nth-child(-n + 4) {
+    grid-column: span 3;
+  }
+
+  .cards > :nth-child(n + 5) {
+    grid-column: span 4;
+  }
+}
+
+@container (min-width: 1220px) {
+  .cards {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+  }
+
+  .cards > :nth-child(n) {
+    grid-column: auto;
+  }
+}
+
+@container (max-width: 755px) {
+  .label {
+    font-size: 13px;
+    column-gap: 4px;
+  }
+}

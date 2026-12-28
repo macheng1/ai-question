@@ -72,14 +72,17 @@ public final class DashboardPdfExporter {
       text("数据生成时间："+date+"（北京时间）",M,y,9,MUTED);y+=23;
       for(String scope:report.scope()) paragraph(scope,10,MUTED,15);
       y+=17;
+      boolean personal=report.personal();
+      String unit=personal?" 场":" 人次";
       String[][] cards={
         {"培训数量",o.trainingCount()+" 场","当前筛选范围"},
-        {"应完成"+(report.personal()?"课程":"人次"),o.assigned()+(report.personal()?" 场":" 人次"),"按培训分配名单统计"},
-        {"培训完成率",percent(o.completionRate()),"已完成 "+o.completed()+" / 应完成 "+o.assigned()},
-        {"有效学习时长",DurationText.hours(o.studiedHours()),"累计有效学习时间"},
-        {"考试通过率",percent(o.passRate()),"通过 "+o.passed()+" / 应考 "+o.examAssigned()},
-        {report.personal()?"待完成课程数":"待完成人次",(o.assigned()-o.completed())+(report.personal()?" 场":" 人次"),
-            "未开始 "+o.notStarted()+" / 进行中 "+o.inProgress()}
+        personal ? new String[]{"应完成课程数",o.assigned()+" 场","按培训分配名单统计"}
+            : new String[]{"应完成人数",o.assignedPeople()+" 人","已完成全部培训 "+o.completedPeople()+" 人"},
+        personal ? new String[]{"待完成课程数",(o.assigned()-o.completed())+" 场","未开始 "+o.notStarted()+" / 进行中 "+o.inProgress()}
+            : new String[]{"待完成人数",o.pendingPeople()+" 人","未开始 "+o.notStartedPeople()+" 人 / 进行中 "+o.inProgressPeople()+" 人"},
+        {"培训完成率",percent(o.completionRate()),"已完成 "+o.completed()+unit+" / 应完成 "+o.assigned()+unit},
+        {"考试通过率",percent(o.passRate()),"通过 "+o.passed()+unit+" / 应考 "+o.examAssigned()+unit},
+        {"有效学习时长",DurationText.hours(o.studiedHours()),"累计有效学习时间"}
       };
       ensure(450);
       float gap=10,cw=(CW-2*gap)/3,top=y;
@@ -87,19 +90,19 @@ public final class DashboardPdfExporter {
         float x=M+(i%3)*(cw+gap),t=top+(i/3)*102;
         rect(x,t,cw,91,LIGHT);text(cards[i][0],x+12,t+20,10,MUTED);
         float size=fit(cards[i][1],cw-24,20);
-        text(cards[i][1],x+12,t+49,size,i==5?AMBER:INK);
-        text(cards[i][2],x+12,t+74,8,MUTED);
+        text(cards[i][1],x+12,t+49,size,i==2?AMBER:INK);
+        text(cards[i][2],x+12,t+74,fit(cards[i][2],cw-24,8),MUTED);
       }
-      String failedLabel=report.personal()?"考试未通过场次":"考试未通过人次";
-      String failedValue=o.failedExams()+(report.personal()?" 场":" 人次");
+      String failedLabel=personal?"考试未通过场次":"考试未通过人数";
+      String failedValue=personal?o.failedExams()+" 场":o.failedPeople()+" 人";
       y=top+204;
       rect(M,y,CW,64,LIGHT_RED);
       text(failedLabel,M+12,y+20,10,MUTED);
       text(failedValue,M+12,y+49,fit(failedValue,cw-24,20),RED);
       float infoX=M+cw+gap+12;
-      text("每位学员每场培训只看最近一次考试记录。",infoX,y+25,10,INK);
+      text(personal?"每场培训只看最近一次考试记录。":"每场培训取最近一次作答，多场未通过的学员只计一人。",infoX,y+25,10,INK);
       text("未参加、考试中和待批阅的记录均不计入。",infoX,y+44,9,MUTED);
-      y+=92;section("培训完成分布");
+      y+=92;section(personal?"培训完成分布（场）":"培训完成分布（人次）");
       long[] counts={o.completed(),o.inProgress(),o.notStarted()};String[] names={"已完成","进行中","未开始"};Color[] colors={GREEN,AMBER,new Color(174,189,184)};
       if(o.assigned()==0) paragraph("暂无培训名单。无统计分母的比例显示为 —。",10,MUTED,17);
       else for(int i=0;i<3;i++) {
@@ -133,14 +136,15 @@ public final class DashboardPdfExporter {
         data.rows().stream().map(r->new String[]{str(r,"name"),integer(r,"assigned"),integer(r,"completed"),percent((Number)r.get("completionRate")),Long.toString((long)num(r,"assigned")-(long)num(r,"completed")),DurationText.hours(num(r,"studiedHours"))}).toList());
       ensure(240);y+=20;section("统计口径");
       for(String note:List.of(
-        "培训时间：按培训开始日期筛选；未设置开始日期时按创建日期。",
-        "应完成人次：每位学员每场培训计 1 人次。个人报告中对应应完成课程数。",
-        "培训完成：学完材料且已提交关联考试答卷；无考试时只看学习。完成率 = 已完成 ÷ 应完成。",
-        "考试通过率：通过人次 ÷ 应考人次，按最近一次考试记录判断；未考和待批阅计入分母。",
-        failedLabel+"只统计最近一次考试已出成绩且未通过的记录。学员学完材料并交卷后，即使未通过，也计入培训已完成。",
-        report.personal() ? "待完成课程数 = 应完成课程数 - 已完成课程数，包含未开始和进行中的课程，不限是否逾期。"
-            : "待完成人次 = 应完成人次 - 已完成人次，包含未开始和进行中的人次，不限是否逾期。",
-        "进行中：已有学习或答题记录但尚未完成；没有记录计为未开始。",
+        "按培训开始日期筛选，未设置开始日期时按创建日期。",
+        personal ? "应完成课程数按分配给本人的培训场次统计。" : "应完成人数按培训名单中的学员去重统计。每位学员每场培训计 1 人次。",
+        "学完材料并交过关联考试的答卷即完成培训。无考试时只看学习进度。",
+        personal ? "培训完成率 = 已完成场次 ÷ 应完成场次。考试通过率 = 通过场次 ÷ 应考场次。"
+            : "培训完成率 = 已完成人次 ÷ 应完成人次。考试通过率 = 通过人次 ÷ 应考人次。",
+        "考试通过率取最近一次作答的结果。未考和待批阅均计入分母。",
+        failedLabel+"仅统计各场培训最近一次作答已判分且未通过的情况。培训已完成的学员也可能考试未通过。",
+        personal ? "待完成课程包括未开始和进行中的培训，含逾期培训。"
+            : "至少有一场培训未完成的学员计入待完成人数，含逾期培训。全部未开始的学员记为未开始，其余待完成学员记为进行中。",
         "有效学习时长：累计视频和材料的有效学习时间，按时、分、秒显示。",
         "本报告仅包含筛选范围内的数据。没有统计分母时比例显示为 —，不表示 0%。")) paragraph(note,9,MUTED,15);
       close();

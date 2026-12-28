@@ -8,25 +8,46 @@
     <if test="filters.containsKey('category')">AND t.category=#{filters.category}</if>
   </sql>
   <sql id="conditions"><include refid="baseConditions"/>
-    <if test="filters.containsKey('departmentId') or filters.containsKey('employeeId') or filters.containsKey('inviteStart') or filters.containsKey('inviteEnd')">
+    <if test="filters.containsKey('departmentId') or filters.containsKey('employeeId') or filters.containsKey('inviteStart') or filters.containsKey('inviteEnd') or filters.containsKey('effectiveStart') or filters.containsKey('effectiveEnd')">
       AND EXISTS(SELECT 1 FROM training_audience scope WHERE scope.training_id=t.id
         <if test="filters.containsKey('departmentId')">AND scope.department_id=#{filters.departmentId}</if>
         <if test="filters.containsKey('employeeId')">AND scope.employee_id=#{filters.employeeId}</if>
         <include refid="invitationCondition"><property name="employee" value="scope.employee_id"/></include>
+        <include refid="effectiveDateCondition"><property name="employee" value="scope.employee_id"/></include>
       )
     </if>
   </sql>
-  <sql id="invitationBatches">
+  <sql id="successfulPushes">
     FROM pre_onboarding_batch_item bi
     JOIN pre_onboarding_batch b ON b.id=bi.batch_id
     WHERE b.enterprise_id=#{owner} AND b.status IN ('COMPLETED', 'PARTIAL')
       AND bi.result IN ('CREATED', 'UPDATED', 'UNCHANGED')
+  </sql>
+  <!-- 先取该学员最近一次成功推送的非空预计入职日期，再筛日期，避免改期前的记录仍然命中。 -->
+  <sql id="effectiveDateCondition">
+    <if test="filters.containsKey('effectiveStart') or filters.containsKey('effectiveEnd')">
+      AND ${employee} IN (
+        SELECT latest.employee_id FROM (
+          SELECT bi.employee_id, bi.effective_date,
+                 ROW_NUMBER() OVER (PARTITION BY bi.employee_id ORDER BY b.created_at DESC, b.id DESC, bi.id DESC) AS rn
+          <include refid="com.aiquestion.repository.DashboardRepository.successfulPushes"/>
+            AND bi.effective_date IS NOT NULL AND bi.employee_id IS NOT NULL
+            <if test="filters.containsKey('employeeId')">AND bi.employee_id=#{filters.employeeId}</if>
+        ) latest
+        WHERE latest.rn=1
+          <if test="filters.containsKey('effectiveStart')">AND latest.effective_date&gt;=#{filters.effectiveStart}</if>
+          <if test="filters.containsKey('effectiveEnd')">AND latest.effective_date&lt;=#{filters.effectiveEnd}</if>
+      )
+    </if>
+  </sql>
+  <sql id="invitationBatches">
+    <include refid="com.aiquestion.repository.DashboardRepository.successfulPushes"/>
     <if test="filters.containsKey('inviteStart')">AND b.created_at&gt;=#{filters.inviteStart}</if>
     <if test="filters.containsKey('inviteEnd')">AND b.created_at&lt;#{filters.inviteEnd}</if>
   </sql>
   <sql id="invitationCondition">
     <if test="filters.containsKey('inviteStart') or filters.containsKey('inviteEnd')">
-      AND EXISTS(SELECT 1 <include refid="invitationBatches"/> AND bi.employee_id=${employee})
+      AND EXISTS(SELECT 1 <include refid="com.aiquestion.repository.DashboardRepository.invitationBatches"/> AND bi.employee_id=${employee})
     </if>
   </sql>
   <!-- 按筛选范围内最后一次成功推送归并，同一学员多批次不增加培训人次。 -->
@@ -39,7 +60,11 @@
     ) invitations ON invitations.employee_id=${employee}
   </sql>
   <select id="trainings" resultType="java.util.LinkedHashMap">
-    SELECT t.id,t.name,t.assessment_id assessmentId FROM training t
+    SELECT t.id,t.name,t.assessment_id assessmentId,
+      CASE WHEN t.end_at&lt;=CURRENT_TIMESTAMP(3) THEN 'ENDED'
+           WHEN t.start_at&gt;CURRENT_TIMESTAMP(3) THEN 'NOT_STARTED'
+           ELSE 'IN_PROGRESS' END trainingStatus
+    FROM training t
     <include refid="conditions"/> ORDER BY t.id DESC
   </select>
   <select id="trainingOptions" resultType="java.util.LinkedHashMap">
@@ -62,6 +87,7 @@
   <select id="rows" resultType="java.util.LinkedHashMap">
 SELECT t.id trainingId,t.name trainingName,t.assessment_id assessmentId,t.end_at trainingEnd,
  ta.employee_id employeeId,ta.candidate_name name,ta.phone,ta.department_id departmentId,ta.department_name departmentName,
+ <if test="filters.containsKey('includeEmail')">employee.email,</if>
  <if test="filters.containsKey('includePushTime')">invitations.pushedAt,</if>
  s.id sessionId,s.started_at startedAt,s.completed_at confirmedAt,
  COALESCE(tv.cnt,0)-(SELECT COUNT(*) FROM training_video_exemption ex JOIN training_video v ON v.id=ex.video_id WHERE ex.employee_id=ta.employee_id AND v.training_id=t.id)+COALESCE(tm.cnt,0) totalUnits,
@@ -86,6 +112,9 @@ SELECT t.id trainingId,t.name trainingName,t.assessment_id assessmentId,t.end_at
    WHERE p.task_id=a.id AND p.employee_id=ta.employee_id AND x.status IN ('SUBMITTED','PENDING_REVIEW')) firstSubmittedAt,
  (SELECT COUNT(*) FROM assessment_attempt x JOIN assessment_participant p ON p.id=x.participant_id WHERE p.task_id=a.id AND p.employee_id=ta.employee_id) attemptCount
 FROM training t JOIN training_audience ta ON ta.training_id=t.id
+<if test="filters.containsKey('includeEmail')">
+  LEFT JOIN organization_employee employee ON employee.id=ta.employee_id AND employee.created_by=t.created_by
+</if>
 <if test="filters.containsKey('includePushTime')">
   <include refid="latestInvitationJoin"><property name="employee" value="ta.employee_id"/></include>
 </if>
@@ -136,6 +165,7 @@ LEFT JOIN assessment_attempt aa ON aa.id=(SELECT MAX(x.id) FROM assessment_attem
     <include refid="baseConditions"/>
     <if test="filters.containsKey('departmentId')">AND ta.department_id=#{filters.departmentId}</if>
     <if test="filters.containsKey('employeeId')">AND ta.employee_id=#{filters.employeeId}</if>
+    <include refid="effectiveDateCondition"><property name="employee" value="ta.employee_id"/></include>
     <if test="!filters.containsKey('includePushTime')">
       <include refid="invitationCondition"><property name="employee" value="ta.employee_id"/></include>
     </if>

@@ -3,6 +3,7 @@ package com.aiquestion.service;
 import com.aiquestion.common.BusinessException;
 import com.aiquestion.common.ErrorCode;
 import com.aiquestion.integration.TrainingReminderMailer;
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 import java.io.IOException;
 import java.time.LocalDate;
@@ -22,7 +23,32 @@ public class RosterMailService {
   }
 
   public record Selection(LocalDate start, LocalDate end, Long trainingId, Long departmentId, String category,
-                          List<String> records, List<String> recipients, Long employeeId, LocalDate inviteStart, LocalDate inviteEnd) {
+                          List<String> records, List<String> recipients, Long employeeId, LocalDate inviteStart, LocalDate inviteEnd,
+                          @JsonInclude(JsonInclude.Include.NON_NULL) String pendingLearnerStatus,
+                          @JsonInclude(JsonInclude.Include.NON_NULL) LocalDate effectiveStart,
+                          @JsonInclude(JsonInclude.Include.NON_NULL) LocalDate effectiveEnd) {
+    public static Selection from(DashboardFilters f) {
+      return new Selection(f.start(), f.end(), f.trainingId(), f.departmentId(), f.category(), null, null,
+          f.employeeId(), f.inviteStart(), f.inviteEnd(), null, f.effectiveStart(), f.effectiveEnd());
+    }
+
+    DashboardFilters filters() {
+      return new DashboardFilters(start, end, inviteStart, inviteEnd, trainingId, departmentId, category, employeeId,
+          effectiveStart, effectiveEnd);
+    }
+
+    public Selection(LocalDate start, LocalDate end, Long trainingId, Long departmentId, String category,
+        List<String> records, List<String> recipients, Long employeeId, LocalDate inviteStart, LocalDate inviteEnd,
+        String pendingLearnerStatus) {
+      this(start, end, trainingId, departmentId, category, records, recipients, employeeId, inviteStart, inviteEnd,
+          pendingLearnerStatus, null, null);
+    }
+
+    public Selection(LocalDate start, LocalDate end, Long trainingId, Long departmentId, String category,
+        List<String> records, List<String> recipients, Long employeeId, LocalDate inviteStart, LocalDate inviteEnd) {
+      this(start, end, trainingId, departmentId, category, records, recipients, employeeId, inviteStart, inviteEnd, null);
+    }
+
     public Selection(LocalDate start, LocalDate end, Long trainingId, Long departmentId, String category,
         List<String> records, List<String> recipients) {
       this(start, end, trainingId, departmentId, category, records, recipients, null, null, null);
@@ -98,14 +124,13 @@ public class RosterMailService {
 
   private List<Map<String,Object>> roster(String scope, long owner, Selection s) {
     if (!supports(scope)) throw new BusinessException(ErrorCode.BAD_REQUEST, "名单类型无效");
-    if ("failedExams".equals(scope))
-      return dashboard.exportFailedExams(owner, s.start(), s.end(), s.inviteStart(), s.inviteEnd(), s.trainingId(),
-          s.departmentId(), s.category(), s.employeeId());
-    if ("incomplete".equals(scope))
-      return dashboard.exportRoster(owner, s.start(), s.end(), s.inviteStart(), s.inviteEnd(), s.trainingId(),
-          s.departmentId(), s.category(), "ALL", s.employeeId());
-    return dashboard.overdueRows(owner, s.start(), s.end(), s.inviteStart(), s.inviteEnd(), s.trainingId(),
-        s.departmentId(), s.category(), s.employeeId());
+    if (s.pendingLearnerStatus() != null) {
+      if (!"incomplete".equals(scope)) throw new BusinessException(ErrorCode.BAD_REQUEST, "名单不支持人员状态筛选");
+      return dashboard.pendingAssignments(owner, s.filters(), s.pendingLearnerStatus());
+    }
+    if ("failedExams".equals(scope)) return dashboard.exportFailedExams(owner, s.filters());
+    if ("incomplete".equals(scope)) return dashboard.exportRoster(owner, s.filters(), "ALL");
+    return dashboard.overdueRows(owner, s.filters());
   }
 
   private List<Map<String,Object>> selectedRows(String scope, long owner, Selection selection) {

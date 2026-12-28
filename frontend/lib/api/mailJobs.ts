@@ -8,6 +8,8 @@ type Command =
   | { kind: "TRAINING"; trainingId: number; reminder: { requestId: string; employeeIds: number[] } }
   | { kind: "NOTIFY" | "FORWARD"; scope: RosterScope; selection: {
       records: string[]; recipients?: string[]; inviteStart?: string; inviteEnd?: string;
+      effectiveStart?: string; effectiveEnd?: string;
+      pendingLearnerStatus?: "NOT_STARTED" | "IN_PROGRESS";
     } };
 type Job<T> = { state: "QUEUED" | "RUNNING" | "DONE" | "FAILED" | "UNKNOWN"; result?: T; error?: string };
 

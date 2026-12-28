@@ -5,7 +5,7 @@ import com.aiquestion.security.ManagementAccess;
 import com.aiquestion.service.RosterMailService;
 import com.aiquestion.service.RosterMailService.Selection;
 import java.io.IOException;
-import java.time.LocalDate;
+import com.aiquestion.service.DashboardFilters;
 import java.util.List;
 import org.springframework.web.bind.annotation.*;
 
@@ -19,12 +19,8 @@ public class OverdueRosterController {
   }
 
   @GetMapping("/keys")
-  public ApiResponse<List<String>> keys(@PathVariable String scope, @RequestParam(required = false) LocalDate start,
-      @RequestParam(required = false) LocalDate end, @RequestParam(required = false) Long trainingId,
-      @RequestParam(required = false) Long departmentId, @RequestParam(required = false) String category,
-      @RequestParam(required = false) Long employeeId,
-      @RequestParam(required = false) LocalDate inviteStart, @RequestParam(required = false) LocalDate inviteEnd) {
-    return ApiResponse.ok(service.keys(scope, ManagementAccess.userId(), new Selection(start, end, trainingId, departmentId, category, null, null, employeeId, inviteStart, inviteEnd)));
+  public ApiResponse<List<String>> keys(@PathVariable String scope, @ModelAttribute DashboardFilters filters) {
+    return ApiResponse.ok(service.keys(scope, ManagementAccess.userId(), Selection.from(filters)));
   }
 
   @PostMapping("/email")

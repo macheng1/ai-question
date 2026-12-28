@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.aiquestion.repository.DashboardExamHistoryRepository">
+  <sql id="attempts">
+    FROM training t
+    JOIN training_audience ta ON ta.training_id=t.id AND ta.employee_id=#{filters.employeeId}
+    JOIN assessment_task task ON task.id=t.assessment_id AND task.created_by=t.created_by
+    JOIN assessment_participant p ON p.task_id=task.id AND p.employee_id=ta.employee_id
+    JOIN assessment_attempt aa ON aa.participant_id=p.id AND aa.task_id=task.id
+    LEFT JOIN test_paper paper ON paper.id=task.paper_id AND paper.created_by=task.created_by
+    <include refid="com.aiquestion.repository.DashboardRepository.baseConditions"/>
+    <if test="filters.containsKey('departmentId')">AND ta.department_id=#{filters.departmentId}</if>
+    <include refid="com.aiquestion.repository.DashboardRepository.effectiveDateCondition">
+      <property name="employee" value="ta.employee_id"/>
+    </include>
+    <include refid="com.aiquestion.repository.DashboardRepository.invitationCondition">
+      <property name="employee" value="ta.employee_id"/>
+    </include>
+  </sql>
+  <select id="count" resultType="long">
+    SELECT COUNT(*) <include refid="attempts"/>
+  </select>
+  <!-- 同一学员可能先后关联多个参与记录，需在分页前按本场所有作答的 ID 排序编号。 -->
+  <select id="list" resultType="com.aiquestion.repository.DashboardExamHistoryRepository$Attempt">
+    SELECT t.id trainingId, t.name trainingName, task.name examName, aa.id attemptId,
+      ROW_NUMBER() OVER (PARTITION BY t.id ORDER BY aa.id) attemptNo,
+      aa.id = MAX(aa.id) OVER (PARTITION BY t.id) latest,
+      aa.started_at startedAt, aa.submitted_at submittedAt,
+      CASE WHEN aa.status='SUBMITTED' THEN aa.score END score,
+      aa.total_score totalScore, paper.pass_score passScore,
+      CASE WHEN aa.status='SUBMITTED' THEN CASE WHEN aa.passed THEN 'PASSED' ELSE 'FAILED' END
+           WHEN aa.status='PENDING_REVIEW' THEN 'PENDING_REVIEW' ELSE 'IN_PROGRESS' END examStatus,
+      task.show_result_immediately resultVisible
+    <include refid="attempts"/>
+    ORDER BY aa.id DESC, t.id DESC LIMIT #{pageSize} OFFSET #{offset}
+  </select>
+</mapper>

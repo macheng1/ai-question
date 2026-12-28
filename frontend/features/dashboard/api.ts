@@ -1,3 +1,4 @@
+import { detailTitles } from "./navigation";
 import { apiClient } from "@/lib/api/client";
 import type { DashboardData, DashboardOptions, DashboardQuery } from "./types";
 import { reportFilters } from "./report";
@@ -25,3 +26,14 @@ export const exportDashboardRows = (query: DashboardQuery) => {
     filename: filenames[scope],
   });
 };
+
+export function exportSummary(query: DashboardQuery, ids: number[] = []) {
+  const filename = query.tab === "learners" ? "学习日志" : detailTitles[query.tab];
+  return apiClient.download("/management/dashboard/summary/export", {
+    method: "POST",
+    params: { ...reportFilters(query), tab: query.tab, status: query.status },
+    data: ids.length ? ids : undefined,
+    filename: `${filename}.xlsx`,
+    config: { timeout: 120_000, headers: { "Content-Type": "application/json" } },
+  });
+}

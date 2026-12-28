@@ -30,7 +30,13 @@ public class DashboardService {
       long overdue,
       long missingDuration,
       Double completionRate,
-      Double passRate) {}
+      Double passRate,
+      long assignedPeople,
+      long completedPeople,
+      long pendingPeople,
+      long notStartedPeople,
+      long inProgressPeople,
+      long failedPeople) {}
 
   public record Result(
       Overview overview,
@@ -70,24 +76,32 @@ public class DashboardService {
   @Transactional(readOnly = true)
   public Report report(long owner, LocalDate start, LocalDate end, LocalDate inviteStart, LocalDate inviteEnd,
       Long trainingId, Long departmentId, String category, Long employeeId) {
+    return report(owner, DashboardFilters.of(start, end, inviteStart, inviteEnd, trainingId, departmentId, category, employeeId));
+  }
+
+  @Transactional(readOnly = true)
+  public Report report(long owner, DashboardFilters query) {
     var scope = new ArrayList<String>();
-    scope.add("培训时间：" + (start == null ? "不限开始日期" : start) + " 至 " + (end == null ? "不限结束日期" : end));
-    if (inviteStart != null || inviteEnd != null)
-      scope.add("邀请学员培训时间：" + (inviteStart == null ? "不限开始日期" : inviteStart) + " 至 "
-          + (inviteEnd == null ? "不限结束日期" : inviteEnd) + "（按学员成功推送时间，北京时间）");
-    scope.add("培训：" + optionName(repository.trainingOptions(owner), trainingId, "全部培训"));
-    scope.add("分配时部门：" + optionName(repository.departmentOptions(owner), departmentId, "全部部门"));
+    scope.add("培训时间：" + (query.start() == null ? "不限开始日期" : query.start()) + " 至 " + (query.end() == null ? "不限结束日期" : query.end()));
+    if (query.effectiveStart() != null || query.effectiveEnd() != null)
+      scope.add("预计入职时间：" + (query.effectiveStart() == null ? "不限开始日期" : query.effectiveStart()) + " 至 "
+          + (query.effectiveEnd() == null ? "不限结束日期" : query.effectiveEnd()));
+    if (query.inviteStart() != null || query.inviteEnd() != null)
+      scope.add("邀请学员培训时间：" + (query.inviteStart() == null ? "不限开始日期" : query.inviteStart()) + " 至 "
+          + (query.inviteEnd() == null ? "不限结束日期" : query.inviteEnd()) + "（按学员成功推送时间，北京时间）");
+    scope.add("培训：" + optionName(repository.trainingOptions(owner), query.trainingId(), "全部培训"));
+    scope.add("分配时部门：" + optionName(repository.departmentOptions(owner), query.departmentId(), "全部部门"));
     var categories = Map.of("UNCATEGORIZED", "未分类", "ONBOARDING", "入职培训", "SAFETY", "安全培训", "POLICY", "制度培训");
-    scope.add("课程分类：" + (category == null || category.isBlank() ? "全部分类" : categories.getOrDefault(category, category)));
-    if (employeeId != null) {
+    scope.add("课程分类：" + (query.category() == null || query.category().isBlank() ? "全部分类" : categories.getOrDefault(query.category(), query.category())));
+    if (query.employeeId() != null) {
       var learners = repository.learnerOptions(owner);
-      String name = optionName(learners, employeeId, "全部学员");
-      var learner = learners.stream().filter(r -> ((Number) r.get("id")).longValue() == employeeId).findFirst().orElseThrow();
+      String name = optionName(learners, query.employeeId(), "全部学员");
+      var learner = learners.stream().filter(r -> ((Number) r.get("id")).longValue() == query.employeeId()).findFirst().orElseThrow();
       scope.add("学员：" + name + " · 当前部门：" + Objects.toString(learner.get("departmentName"), "未分配部门"));
       scope.add("手机号：" + Objects.toString(learner.get("phone"), "未填写"));
     } else scope.add("学员：全部学员");
-    var data = loadDetails(owner, start, end, inviteStart, inviteEnd, trainingId, departmentId, category, "trainings", "ALL", 1, 10, false, employeeId);
-    return new Report(data, List.copyOf(scope), employeeId != null);
+    var data = loadDetails(owner, query, "trainings", "ALL", 1, 10, false, null, null);
+    return new Report(data, List.copyOf(scope), query.employeeId() != null);
   }
 
   private static String optionName(List<Map<String,Object>> options, Long id, String fallback) {
@@ -109,95 +123,105 @@ public class DashboardService {
       String status,
       int page,
       int pageSize) {
-    return load(owner, start, end, null, null, trainingId, departmentId, category, tab, status, page, pageSize);
+    return load(owner, DashboardFilters.of(start, end, null, null, trainingId, departmentId, category, null),
+        tab, status, page, pageSize, null);
   }
 
   @Transactional(readOnly = true)
   public Result load(long owner, LocalDate start, LocalDate end, LocalDate inviteStart, LocalDate inviteEnd,
       Long trainingId, Long departmentId, String category, String tab, String status, int page, int pageSize) {
-    return loadDetails(owner, start, end, inviteStart, inviteEnd, trainingId, departmentId, category, tab, status, page, pageSize, true, null);
+    return load(owner, DashboardFilters.of(start, end, inviteStart, inviteEnd, trainingId, departmentId, category, null),
+        tab, status, page, pageSize, null);
   }
 
   @Transactional(readOnly = true)
   public List<Map<String, Object>> exportLogs(long owner, LocalDate start, LocalDate end,
       Long trainingId, Long departmentId, String category, String status) {
-    return exportLogs(owner, start, end, null, null, trainingId, departmentId, category, status);
+    return exportLogs(owner, DashboardFilters.of(start, end, null, null, trainingId, departmentId, category, null), status);
   }
 
   @Transactional(readOnly = true)
   public List<Map<String, Object>> exportLogs(long owner, LocalDate start, LocalDate end, LocalDate inviteStart, LocalDate inviteEnd,
       Long trainingId, Long departmentId, String category, String status) {
-    return loadDetails(owner, start, end, inviteStart, inviteEnd, trainingId, departmentId, category, "logs", status, 1, 10, false, null).rows();
+    return exportLogs(owner, DashboardFilters.of(start, end, inviteStart, inviteEnd, trainingId, departmentId, category, null), status);
   }
 
   @Transactional(readOnly = true)
   public List<Map<String, Object>> exportRoster(long owner, LocalDate start, LocalDate end,
       Long trainingId, Long departmentId, String category, String status) {
-    return exportRoster(owner, start, end, null, null, trainingId, departmentId, category, status);
+    return exportRoster(owner, DashboardFilters.of(start, end, null, null, trainingId, departmentId, category, null), status);
   }
 
   @Transactional(readOnly = true)
   public List<Map<String, Object>> exportRoster(long owner, LocalDate start, LocalDate end, LocalDate inviteStart, LocalDate inviteEnd,
       Long trainingId, Long departmentId, String category, String status) {
-    return loadDetails(owner, start, end, inviteStart, inviteEnd, trainingId, departmentId, category, "incomplete", status, 1, 10, false, null).rows();
+    return exportRoster(owner, DashboardFilters.of(start, end, inviteStart, inviteEnd, trainingId, departmentId, category, null), status);
   }
 
   @Transactional(readOnly = true)
   public List<Map<String, Object>> exportFailedExams(long owner, LocalDate start, LocalDate end,
       LocalDate inviteStart, LocalDate inviteEnd, Long trainingId, Long departmentId, String category, Long employeeId) {
-    return loadDetails(owner, start, end, inviteStart, inviteEnd, trainingId, departmentId, category,
-        "failedExams", "ALL", 1, 10, false, employeeId).rows();
+    return exportFailedExams(owner, DashboardFilters.of(start, end, inviteStart, inviteEnd, trainingId, departmentId, category, employeeId));
+  }
+
+  @Transactional(readOnly = true)
+  public List<Map<String, Object>> exportSummary(long owner, LocalDate start, LocalDate end,
+      LocalDate inviteStart, LocalDate inviteEnd, Long trainingId, Long departmentId, String category,
+      String tab, String status, Long employeeId) {
+    return exportSummary(owner, DashboardFilters.of(start, end, inviteStart, inviteEnd, trainingId, departmentId, category, employeeId), tab, status);
   }
 
   @Transactional(readOnly = true)
   public List<Map<String, Object>> overdueRows(long owner, LocalDate start, LocalDate end,
       Long trainingId, Long departmentId, String category) {
-    return overdueRows(owner, start, end, null, null, trainingId, departmentId, category, null);
+    return overdueRows(owner, DashboardFilters.of(start, end, null, null, trainingId, departmentId, category, null));
   }
 
   @Transactional(readOnly = true)
   public Result load(long owner, LocalDate start, LocalDate end, Long trainingId, Long departmentId, String category, String tab, String status, int page, int pageSize, Long employeeId) {
-    return loadDetails(owner, start, end, null, null, trainingId, departmentId, category, tab, status, page, pageSize, true, employeeId);
+    return load(owner, DashboardFilters.of(start, end, null, null, trainingId, departmentId, category, employeeId),
+        tab, status, page, pageSize, null);
   }
 
   @Transactional(readOnly = true)
   public Result load(long owner, LocalDate start, LocalDate end, LocalDate inviteStart, LocalDate inviteEnd,
       Long trainingId, Long departmentId, String category, String tab, String status, int page, int pageSize, Long employeeId) {
-    return loadDetails(owner, start, end, inviteStart, inviteEnd, trainingId, departmentId, category, tab, status, page, pageSize, true, employeeId);
+    return load(owner, DashboardFilters.of(start, end, inviteStart, inviteEnd, trainingId, departmentId, category, employeeId),
+        tab, status, page, pageSize, null);
   }
 
   @Transactional(readOnly = true)
   public List<Map<String, Object>> exportLogs(long owner, LocalDate start, LocalDate end, Long trainingId, Long departmentId, String category, String status, Long employeeId) {
-    return exportLogs(owner, start, end, null, null, trainingId, departmentId, category, status, employeeId);
+    return exportLogs(owner, DashboardFilters.of(start, end, null, null, trainingId, departmentId, category, employeeId), status);
   }
 
   @Transactional(readOnly = true)
   public List<Map<String, Object>> exportLogs(long owner, LocalDate start, LocalDate end, LocalDate inviteStart, LocalDate inviteEnd,
       Long trainingId, Long departmentId, String category, String status, Long employeeId) {
-    return loadDetails(owner, start, end, inviteStart, inviteEnd, trainingId, departmentId, category, "logs", status, 1, 10, false, employeeId).rows();
+    return exportLogs(owner, DashboardFilters.of(start, end, inviteStart, inviteEnd, trainingId, departmentId, category, employeeId), status);
   }
 
   @Transactional(readOnly = true)
   public List<Map<String, Object>> exportRoster(long owner, LocalDate start, LocalDate end, Long trainingId, Long departmentId, String category, String status, Long employeeId) {
-    return exportRoster(owner, start, end, null, null, trainingId, departmentId, category, status, employeeId);
+    return exportRoster(owner, DashboardFilters.of(start, end, null, null, trainingId, departmentId, category, employeeId), status);
   }
 
   @Transactional(readOnly = true)
   public List<Map<String, Object>> exportRoster(long owner, LocalDate start, LocalDate end, LocalDate inviteStart, LocalDate inviteEnd,
       Long trainingId, Long departmentId, String category, String status, Long employeeId) {
-    return loadDetails(owner, start, end, inviteStart, inviteEnd, trainingId, departmentId, category, "incomplete", status, 1, 10, false, employeeId).rows();
+    return exportRoster(owner, DashboardFilters.of(start, end, inviteStart, inviteEnd, trainingId, departmentId, category, employeeId), status);
   }
 
   @Transactional(readOnly = true)
   public List<Map<String, Object>> overdueRows(long owner, LocalDate start, LocalDate end,
       Long trainingId, Long departmentId, String category, Long employeeId) {
-    return overdueRows(owner, start, end, null, null, trainingId, departmentId, category, employeeId);
+    return overdueRows(owner, DashboardFilters.of(start, end, null, null, trainingId, departmentId, category, employeeId));
   }
 
   @Transactional(readOnly = true)
   public List<Map<String, Object>> overdueRows(long owner, LocalDate start, LocalDate end, LocalDate inviteStart, LocalDate inviteEnd,
       Long trainingId, Long departmentId, String category, Long employeeId) {
-    return loadDetails(owner, start, end, inviteStart, inviteEnd, trainingId, departmentId, category, "learners", "OVERDUE", 1, 10, false, employeeId).rows();
+    return overdueRows(owner, DashboardFilters.of(start, end, inviteStart, inviteEnd, trainingId, departmentId, category, employeeId));
   }
 
   public Map<Long,String> learnerEmails(long owner, Set<Long> ids) {
@@ -212,52 +236,94 @@ public class DashboardService {
   public Result load(long owner, LocalDate start, LocalDate end, LocalDate inviteStart, LocalDate inviteEnd,
       Long trainingId, Long departmentId, String category, String tab, String status, int page, int pageSize,
       Long employeeId, Integer completionPage) {
-    return loadDetails(owner, start, end, inviteStart, inviteEnd, trainingId, departmentId, category,
-        tab, status, page, pageSize, true, employeeId, completionPage);
+    return load(owner, DashboardFilters.of(start, end, inviteStart, inviteEnd, trainingId, departmentId, category, employeeId),
+        tab, status, page, pageSize, completionPage);
   }
 
-  private Result loadDetails(long owner, LocalDate start, LocalDate end, LocalDate inviteStart, LocalDate inviteEnd, Long trainingId,
-      Long departmentId, String category, String tab, String status, int page, int pageSize,
-      boolean paginate, Long employeeId) {
-    return loadDetails(owner, start, end, inviteStart, inviteEnd, trainingId, departmentId, category,
-        tab, status, page, pageSize, paginate, employeeId, null);
+  @Transactional(readOnly = true)
+  public Result load(long owner, DashboardFilters filters, String tab, String status, int page, int pageSize,
+      Integer completionPage) {
+    return loadDetails(owner, filters, tab, status, page, pageSize, true, completionPage, null);
   }
 
-  private Result loadDetails(long owner, LocalDate start, LocalDate end, LocalDate inviteStart, LocalDate inviteEnd, Long trainingId,
-      Long departmentId, String category, String tab, String status, int page, int pageSize,
-      boolean paginate, Long employeeId, Integer completionPage) {
+  @Transactional(readOnly = true)
+  public List<Map<String, Object>> exportSummary(long owner, DashboardFilters filters, String tab, String status) {
+    if (!Set.of("trainings", "people", "pendingPeople", "learners").contains(tab)) fail("导出类型无效");
+    return exportRows(owner, filters, tab, status);
+  }
+
+  @Transactional(readOnly = true)
+  public List<Map<String, Object>> exportLogs(long owner, DashboardFilters filters, String status) {
+    return exportRows(owner, filters, "logs", status);
+  }
+
+  @Transactional(readOnly = true)
+  public List<Map<String, Object>> exportRoster(long owner, DashboardFilters filters, String status) {
+    return exportRows(owner, filters, "incomplete", status);
+  }
+
+  @Transactional(readOnly = true)
+  public List<Map<String, Object>> exportFailedExams(long owner, DashboardFilters filters) {
+    return exportRows(owner, filters, "failedExams", "ALL");
+  }
+
+  @Transactional(readOnly = true)
+  public List<Map<String, Object>> overdueRows(long owner, DashboardFilters filters) {
+    return exportRows(owner, filters, "learners", "OVERDUE");
+  }
+
+  private List<Map<String, Object>> exportRows(long owner, DashboardFilters filters, String tab, String status) {
+    return loadDetails(owner, filters, tab, status, 1, 10, false, null, null).rows();
+  }
+
+  // 按人员状态勾选后，发信前用同一份最新名单复核人员状态和每场培训。
+  @Transactional(readOnly = true)
+  public List<Map<String, Object>> pendingAssignments(long owner, DashboardFilters filters, String learnerStatus) {
+    if (!"NOT_STARTED".equals(learnerStatus) && !"IN_PROGRESS".equals(learnerStatus)) fail("人员状态无效");
+    return loadDetails(owner, filters, "incomplete", "ALL", 1, 10, false, null, learnerStatus).rows();
+  }
+
+  private Result loadDetails(long owner, DashboardFilters query, String tab, String status, int page, int pageSize,
+      boolean paginate, Integer completionPage, String pendingLearnerStatus) {
     if (completionPage != null && (completionPage < 1 || completionPage > 1000000 || !"learnerHours".equals(tab)))
       fail("学员培训完成情况分页参数无效");
-    if (start != null && end != null && start.isAfter(end)) fail("开始日期不能晚于结束日期");
-    var filters = InvitationTime.filters(inviteStart, inviteEnd);
+    var filters = query.toMap();
     if (page < 1 || page > 1000000 || !Set.of(10, 20, 50).contains(pageSize)) fail("分页参数无效");
-    if (!Set.of("trainings", "learnerHours", "learners", "incomplete", "failedExams", "exams", "logs").contains(tab))
+    boolean people = "people".equals(tab) || "pendingPeople".equals(tab);
+    if (!people && !Set.of("trainings", "learnerHours", "learners", "incomplete", "failedExams", "exams", "logs").contains(tab))
       fail("明细类型无效");
-    if (("failedExams".equals(tab) && !"ALL".equals(status))
-        || !Set.of("ALL", "COMPLETED", "NOT_STARTED", "IN_PROGRESS", "OVERDUE").contains(status))
-      fail("状态无效");
-    if ((trainingId != null && trainingId <= 0) || (departmentId != null && departmentId <= 0))
-      fail("筛选参数无效");
-    if (employeeId != null && employeeId <= 0) fail("学员筛选参数无效");
-    if (employeeId != null) filters.put("employeeId", employeeId);
-    if (start != null) filters.put("start", databaseDay(start));
-    if (end != null) filters.put("end", databaseDay(end.plusDays(1)));
-    if (trainingId != null) filters.put("trainingId", trainingId);
-    if (departmentId != null) filters.put("departmentId", departmentId);
-    if (category != null && !category.isBlank()) filters.put("category", category);
+    boolean validStatus = switch (status) {
+      case "ALL" -> true;
+      case "COMPLETED", "NOT_STARTED", "IN_PROGRESS" -> !"failedExams".equals(tab);
+      case "PENDING" -> "learners".equals(tab);
+      case "OVERDUE" -> !people && !"failedExams".equals(tab);
+      default -> false;
+    };
+    if (!validStatus) fail("状态无效");
     if ("failedExams".equals(tab) || ("learners".equals(tab) && "OVERDUE".equals(status)))
       filters.put("includeResultVisibility", true);
     if ("failedExams".equals(tab)) filters.put("includeExamDetails", true);
-    if ("incomplete".equals(tab) || "logs".equals(tab)) filters.put("includePushTime", true);
+    if (people) filters.put("includeEmail", true);
+    if (people || "learners".equals(tab) || "incomplete".equals(tab) || "logs".equals(tab))
+      filters.put("includePushTime", true);
     var trainings = repository.trainings(owner, filters);
     var rows = new ArrayList<Map<String, Object>>();
+    var byEmployee = new LinkedHashMap<Long, LearnerGroup>();
     var now = LocalDateTime.now(ZoneOffset.UTC);
-    for (var source : repository.rows(owner, filters)) rows.add(decorate(source, now));
+    for (var source : repository.rows(owner, filters)) {
+      var row = decorate(source, now);
+      rows.add(row);
+      long id = ((Number) row.get("employeeId")).longValue();
+      byEmployee.computeIfAbsent(id, key -> new LearnerGroup()).add(row);
+    }
     long completed = count(rows, "completed"),
         passed = count(rows, "examPassed"),
         overdue = count(rows, "overdue");
     long notStarted = rows.stream().filter(r -> "NOT_STARTED".equals(r.get("status"))).count();
     long examAssigned = rows.stream().filter(r -> r.get("assessmentId") != null).count();
+    long completedPeople = byEmployee.values().stream().filter(group -> group.pending() == 0).count();
+    long pendingPeople = byEmployee.size() - completedPeople;
+    long notStartedPeople = byEmployee.values().stream().filter(group -> group.notStarted == group.rows.size()).count();
     var overview =
         new Overview(
             trainings.size(),
@@ -272,7 +338,13 @@ public class DashboardService {
             overdue,
             rows.stream().filter(r -> number(r, "missingDuration") > 0).count(),
             rate(completed, rows.size()),
-            rate(passed, examAssigned));
+            rate(passed, examAssigned),
+            byEmployee.size(),
+            completedPeople,
+            pendingPeople,
+            notStartedPeople,
+            pendingPeople - notStartedPeople,
+            byEmployee.values().stream().filter(group -> group.failed).count());
     var departmentGroups = new LinkedHashMap<Long, List<Map<String, Object>>>();
     for (var row : rows)
       departmentGroups
@@ -304,22 +376,28 @@ public class DashboardService {
         var group = grouped.getOrDefault(((Number) training.get("id")).longValue(), List.of());
         var item = new LinkedHashMap<String, Object>(training);
         item.put("assigned", group.size());
-        item.put("completed", count(group, "completed"));
-        item.put("completionRate", rate(count(group, "completed"), group.size()));
+        long done = count(group, "completed");
+        item.put("completed", done);
+        item.put("pending", group.size() - done);
+        item.put("completionRate", rate(done, group.size()));
         item.put(
             "studiedHours",
             hours(group.stream().mapToDouble(r -> number(r, "studiedSeconds")).sum()));
         item.put("overdue", count(group, "overdue"));
         detail.add(item);
       }
+    } else if (people) {
+      boolean pendingOnly = "pendingPeople".equals(tab);
+      detail = new ArrayList<>();
+      for (var group : byEmployee.values()) {
+        if (pendingOnly && group.pending() == 0) continue;
+        if ("ALL".equals(status) || status.equals(group.status())) detail.add(group.summary(pendingOnly));
+      }
     } else if ("learnerHours".equals(tab)) {
-      var byEmployee = new LinkedHashMap<Long, List<Map<String, Object>>>();
-      for (var row : rows)
-        byEmployee.computeIfAbsent(((Number) row.get("employeeId")).longValue(), key -> new ArrayList<>()).add(row);
       detail = new ArrayList<>();
       if (completionPage != null) completion = completionPage(byEmployee, completionPage, pageSize);
       for (var entry : byEmployee.entrySet()) {
-        var assignments = entry.getValue();
+        var assignments = entry.getValue().rows;
         var employee = new LinkedHashMap<String, Object>();
         employee.put("id", entry.getKey());
         employee.put("name", assignments.get(0).get("name"));
@@ -334,18 +412,20 @@ public class DashboardService {
               .filter(
                   row ->
                       switch (tab) {
-                        case "incomplete" -> !Boolean.TRUE.equals(row.get("completed"));
+                        case "incomplete" -> !Boolean.TRUE.equals(row.get("completed"))
+                            && (pendingLearnerStatus == null || pendingLearnerStatus.equals(
+                                byEmployee.get(((Number) row.get("employeeId")).longValue()).status()));
                         case "failedExams" -> failedExam(row);
                         case "exams" -> row.get("assessmentId") != null;
                         case "logs" -> row.get("sessionId") != null;
                         default -> true;
                       })
-              .filter(
-                  row ->
-                      "ALL".equals(status)
-                          || ("OVERDUE".equals(status)
-                              ? Boolean.TRUE.equals(row.get("overdue"))
-                              : status.equals(row.get("status"))))
+              .filter(row -> switch (status) {
+                case "ALL" -> true;
+                case "OVERDUE" -> Boolean.TRUE.equals(row.get("overdue"));
+                case "PENDING" -> !Boolean.TRUE.equals(row.get("completed"));
+                default -> status.equals(row.get("status"));
+              })
               .toList();
     }
     int total = detail.size();
@@ -364,16 +444,60 @@ public class DashboardService {
         Instant.now().toString(), completion);
   }
 
+  // 按完整筛选范围汇总后再筛选人员状态。已完成一场、其余未开始的学员也属于进行中。
+  private static final class LearnerGroup {
+    private final List<Map<String, Object>> rows = new ArrayList<>();
+    private int completed;
+    private int notStarted;
+    private boolean failed;
+
+    void add(Map<String, Object> row) {
+      rows.add(row);
+      if (Boolean.TRUE.equals(row.get("completed"))) completed++;
+      if ("NOT_STARTED".equals(row.get("status"))) notStarted++;
+      if (failedExam(row)) failed = true;
+    }
+
+    int pending() {
+      return rows.size() - completed;
+    }
+
+    String status() {
+      if (pending() == 0) return "COMPLETED";
+      return notStarted == rows.size() ? "NOT_STARTED" : "IN_PROGRESS";
+    }
+
+    Map<String, Object> summary(boolean includePendingIds) {
+      // 查询按培训 ID 倒序。跨部门调动时展示范围内最新一场的分配快照。
+      var first = rows.get(0);
+      var summary = new LinkedHashMap<String, Object>();
+      for (var key : List.of("employeeId", "name", "phone", "email", "departmentName", "pushedAt"))
+        summary.put(key, first.get(key));
+      summary.put("assigned", rows.size());
+      summary.put("completed", completed);
+      summary.put("pending", pending());
+      summary.put("inProgress", pending() - notStarted);
+      summary.put("notStarted", notStarted);
+      summary.put("status", status());
+      if (includePendingIds) {
+        summary.put("pendingTrainingIds", rows.stream()
+            .filter(row -> !Boolean.TRUE.equals(row.get("completed")))
+            .map(row -> ((Number) row.get("trainingId")).longValue()).toList());
+      }
+      return summary;
+    }
+  }
+
   // 先按完整培训名单统计，再只为当前页组装名称清单，避免重复查询。
-  private static CompletionPage completionPage(Map<Long, List<Map<String, Object>>> groups, int page, int size) {
+  private static CompletionPage completionPage(Map<Long, LearnerGroup> groups, int page, int size) {
     var learners = new ArrayList<PendingLearner>();
     int maxAssigned = 0;
     for (var entry : groups.entrySet()) {
-      var rows = entry.getValue();
-      int pending = rows.size() - (int) count(rows, "completed");
+      var group = entry.getValue();
+      int pending = group.pending();
       if (pending == 0) continue;
       learners.add(new PendingLearner(entry.getKey(), pending));
-      maxAssigned = Math.max(maxAssigned, rows.size());
+      maxAssigned = Math.max(maxAssigned, group.rows.size());
     }
     learners.sort(Comparator.comparingInt(PendingLearner::pending).reversed().thenComparingLong(PendingLearner::id));
     int total = learners.size();
@@ -381,7 +505,7 @@ public class DashboardService {
     int offset = (actual - 1) * size;
     var result = new ArrayList<LearnerCompletion>();
     for (var learner : learners.subList(offset, Math.min(total, offset + size))) {
-      var assignments = groups.get(learner.id());
+      var assignments = groups.get(learner.id()).rows;
       var first = assignments.get(0);
       var completed = new ArrayList<TrainingRef>();
       var pending = new ArrayList<TrainingRef>();
@@ -485,11 +609,6 @@ public class DashboardService {
     var result = new ArrayList<Map<String, Object>>();
     days.forEach((day, value) -> result.add(Map.of("date", day.toString(), "count", value)));
     return result;
-  }
-
-  private static LocalDateTime databaseDay(LocalDate day) {
-    // JDBC session uses +08:00; compare both DATETIME and TIMESTAMP in database local time.
-    return day.atStartOfDay();
   }
 
   private static long count(List<Map<String, Object>> rows, String key) {

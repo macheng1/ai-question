@@ -3,13 +3,15 @@
 import { useEffect, useState } from "react";
 import { Banner, Button, Modal, Skeleton } from "@douyinfe/semi-ui";
 import { getDashboard } from "../api";
+import { reportFilters } from "../report";
 import type { DashboardData, DashboardQuery } from "../types";
 import { DashboardDetails } from "./DashboardDetails";
 
-/** 独立维护明细筛选和分页，关闭时保留汇总列表状态。 */
-export function TrainingDetailsModal({ initialQuery, title, onClose }: {
+/** 沿用点击入口的筛选条件，弹窗内独立分页。 */
+export function TrainingDetailsModal({ initialQuery, title, learnerLog, onClose }: {
   initialQuery: DashboardQuery;
   title: string;
+  learnerLog?: boolean;
   onClose: () => void;
 }) {
   const [query, setQuery] = useState(initialQuery);
@@ -50,21 +52,15 @@ export function TrainingDetailsModal({ initialQuery, title, onClose }: {
           <Button onClick={() => setRetry((value) => value + 1)}>重试</Button>
         </div>
       ) : data ? (
-        <div className="min-w-0 space-y-4">
-          <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm text-slate-600">
-            <span>应完成：{data.overview.assigned} 人次</span>
-            <span>已完成：{data.overview.completed} 人次</span>
-            <span>完成率：{data.overview.completionRate == null ? "—" : `${data.overview.completionRate}%`}</span>
-          </div>
-          <DashboardDetails
-            key={JSON.stringify([query.tab, query.status, query.start, query.end, query.inviteStart, query.inviteEnd, query.trainingId, query.departmentId, query.employeeId, query.category])}
-            data={data}
-            query={query}
-            loading={loading}
-            hideTraining={Boolean(query.trainingId)}
-            onChange={(value) => setQuery((previous) => ({ ...previous, ...value }))}
-          />
-        </div>
+        <DashboardDetails
+          key={JSON.stringify([query.tab, query.status, reportFilters(query)])}
+          inModal
+          data={data}
+          query={query}
+          loading={loading}
+          learnerLog={learnerLog}
+          onChange={(value) => setQuery((previous) => ({ ...previous, ...value }))}
+        />
       ) : <Skeleton active loading placeholder={<Skeleton.Paragraph rows={6} />} />}
     </Modal>
   );
