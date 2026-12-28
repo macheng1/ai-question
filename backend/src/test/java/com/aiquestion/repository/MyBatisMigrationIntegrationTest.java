@@ -801,6 +801,36 @@ class MyBatisMigrationIntegrationTest {
     return data.at("/rows/0");
   }
 
+  @Test void dashboardEffectiveDateAndRetakeHistoryUseTheSameScopeOnMySql() throws Exception {
+    long exam = createExam();
+    createTraining(exam, false);
+    hrAttempt(exam, "SUBMITTED", false);
+    long latest = hrAttempt(exam, "SUBMITTED", true);
+    long batch = insert("INSERT INTO pre_onboarding_batch(enterprise_id,source_system,batch_code,status) VALUES(?,'HR','date-retake','PARTIAL')", owner);
+    jdbc.update("""
+        INSERT INTO pre_onboarding_batch_item(batch_id,employee_id,name,phone,result,effective_date)
+        VALUES(?,?,'测试学员',?,'CREATED','2026-12-01'),(?,?,'测试学员',?,'UPDATED','2026-12-20')
+        """, batch, employee, phone, batch, employee, phone);
+
+    for (String tab : List.of("trainings", "logs", "failedExams")) {
+      var result = request(get("/management/dashboard").header("Authorization", authorization)
+          .param("tab", tab).param("effectiveStart", "2026-12-20").param("effectiveEnd", "2026-12-20"), Map.of());
+      assertEquals(1, result.at("/overview/assigned").asInt());
+      assertEquals(1, result.at("/overview/passed").asInt());
+      assertEquals(tab.equals("failedExams") ? 0 : 1, result.path("total").asInt());
+    }
+    var history = request(get("/management/dashboard/exam-history").header("Authorization", authorization)
+        .param("employeeId", Long.toString(employee)).param("effectiveStart", "2026-12-20"), Map.of());
+    assertEquals(2, history.path("total").asInt());
+    assertEquals(latest, history.at("/rows/0/attemptId").asLong());
+    assertEquals(2, history.at("/rows/0/attemptNo").asInt());
+    assertTrue(history.at("/rows/0/latest").asBoolean());
+    assertFalse(history.at("/rows/1/latest").asBoolean(true));
+    var oldDate = request(get("/management/dashboard/exam-history").header("Authorization", authorization)
+        .param("employeeId", Long.toString(employee)).param("effectiveEnd", "2026-12-01"), Map.of());
+    assertEquals(0, oldDate.path("total").asInt(-1));
+  }
+
   @Test void dashboardInvitationRangeCountsSuccessfulItemsOnceAcrossCompletedAndPartialBatches() throws Exception {
     long training = createTraining(null, false);
     long batch = insert("INSERT INTO pre_onboarding_batch(enterprise_id,source_system,batch_code,status,created_at) VALUES(?,'HR','NEW20261210-001','COMPLETED','2026-12-10 23:59:59.999')", owner);

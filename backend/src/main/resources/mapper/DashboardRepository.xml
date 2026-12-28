@@ -26,18 +26,20 @@
   <!-- 先取该学员最近一次成功推送的非空预计入职日期，再筛日期，避免改期前的记录仍然命中。 -->
   <sql id="effectiveDateCondition">
     <if test="filters.containsKey('effectiveStart') or filters.containsKey('effectiveEnd')">
-      AND ${employee} IN (
-        SELECT latest.employee_id FROM (
-          SELECT bi.employee_id, bi.effective_date,
-                 ROW_NUMBER() OVER (PARTITION BY bi.employee_id ORDER BY b.created_at DESC, b.id DESC, bi.id DESC) AS rn
-          <include refid="com.aiquestion.repository.DashboardRepository.successfulPushes"/>
-            AND bi.effective_date IS NOT NULL AND bi.employee_id IS NOT NULL
-            <if test="filters.containsKey('employeeId')">AND bi.employee_id=#{filters.employeeId}</if>
-        ) latest
-        WHERE latest.rn=1
-          <if test="filters.containsKey('effectiveStart')">AND latest.effective_date&gt;=#{filters.effectiveStart}</if>
-          <if test="filters.containsKey('effectiveEnd')">AND latest.effective_date&lt;=#{filters.effectiveEnd}</if>
+      AND (
+        SELECT bi.effective_date
+        <include refid="com.aiquestion.repository.DashboardRepository.successfulPushes"/>
+          AND bi.employee_id=${employee} AND bi.effective_date IS NOT NULL
+        ORDER BY b.created_at DESC, b.id DESC, bi.id DESC
+        LIMIT 1
       )
+      <choose>
+        <when test="filters.containsKey('effectiveStart') and filters.containsKey('effectiveEnd')">
+          BETWEEN #{filters.effectiveStart} AND #{filters.effectiveEnd}
+        </when>
+        <when test="filters.containsKey('effectiveStart')">&gt;= #{filters.effectiveStart}</when>
+        <otherwise>&lt;= #{filters.effectiveEnd}</otherwise>
+      </choose>
     </if>
   </sql>
   <sql id="invitationBatches">

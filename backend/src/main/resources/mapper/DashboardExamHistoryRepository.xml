@@ -20,11 +20,16 @@
   <select id="count" resultType="long">
     SELECT COUNT(*) <include refid="attempts"/>
   </select>
-  <!-- 同一学员可能先后关联多个参与记录，需在分页前按本场所有作答的 ID 排序编号。 -->
+  <!-- 同一学员可能先后关联多个参与记录，按本场考试的全部作答编号，不能只看当前页或单个参与记录。 -->
+  <sql id="employeeAttempts">
+    FROM assessment_participant ep
+    JOIN assessment_attempt ea ON ea.participant_id=ep.id AND ea.task_id=ep.task_id
+    WHERE ep.task_id=task.id AND ep.employee_id=ta.employee_id
+  </sql>
   <select id="list" resultType="com.aiquestion.repository.DashboardExamHistoryRepository$Attempt">
     SELECT t.id trainingId, t.name trainingName, task.name examName, aa.id attemptId,
-      ROW_NUMBER() OVER (PARTITION BY t.id ORDER BY aa.id) attemptNo,
-      aa.id = MAX(aa.id) OVER (PARTITION BY t.id) latest,
+      (SELECT COUNT(*) <include refid="employeeAttempts"/> AND ea.id &lt;= aa.id) attemptNo,
+      NOT EXISTS(SELECT 1 <include refid="employeeAttempts"/> AND ea.id &gt; aa.id) latest,
       aa.started_at startedAt, aa.submitted_at submittedAt,
       CASE WHEN aa.status='SUBMITTED' THEN aa.score END score,
       aa.total_score totalScore, paper.pass_score passScore,

@@ -6,6 +6,7 @@ import java.lang.reflect.Modifier;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.regex.Pattern;
 import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 import org.apache.ibatis.session.Configuration;
 import org.junit.jupiter.api.Test;
@@ -13,6 +14,20 @@ import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 
 /** Architectural contract: runtime persistence is named MyBatis statements, never arbitrary SQL. */
 class MapperContractTest {
+  // H2 的 MySQL 模式也支持窗口函数，单靠查询结果测试无法发现 MySQL 5.7 上的语法错误。
+  @Test
+  void runtimeMappersAvoidWindowFunctionsForMySql57() throws Exception {
+    var window = Pattern.compile("\\)\\s*OVER\\s*\\(", Pattern.CASE_INSENSITIVE);
+    var violations = new ArrayList<String>();
+    try (var paths = Files.walk(Path.of("src/main/resources/mapper"))) {
+      for (var path : paths.filter(p -> p.toString().endsWith(".xml")).toList()) {
+        String xml = Files.readString(path).replaceAll("(?s)<!--.*?-->", "");
+        if (window.matcher(xml).find()) violations.add(path.getFileName().toString());
+      }
+    }
+    assertTrue(violations.isEmpty(), () -> "MySQL 5.7 不支持窗口函数: " + violations);
+  }
+
   @Test
   void invitationFilterBuildsTenantScopedSqlForTrainingAndLearnerQueries() throws Exception {
     var configuration = new Configuration();

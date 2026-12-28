@@ -31,7 +31,33 @@
       COALESCE(MAX(a.total_score),0) AS totalScore
     FROM assessment_attempt a WHERE <include refid="submissionWhere"/>
   </select>
-  <select id="records" resultType="map">SELECT a.id,tp.name AS paperName,COALESCE(NULLIF(ap.candidate_name,''),ap.phone,'匿名考生') AS candidateName,ap.phone,dept.department_id AS departmentId,dept.department_name AS departmentName,CASE WHEN a.status='SUBMITTED' THEN a.score END AS score,a.total_score AS totalScore,CASE WHEN a.status='SUBMITTED' THEN a.passed END AS passed,a.attempt_no AS attemptNo,a.started_at AS startedAt,a.submitted_at AS submittedAt,CASE WHEN <include refid="hasNewerSubmission"/> THEN 'VOID' ELSE a.status END AS status FROM assessment_attempt a JOIN assessment_participant ap ON ap.id=a.participant_id JOIN assessment_task at ON at.id=a.task_id JOIN test_paper tp ON tp.id=at.paper_id LEFT JOIN (SELECT employee_id,department_id,department_name FROM (SELECT r.employee_id,r.department_id,r.department_name,ROW_NUMBER() OVER (PARTITION BY r.employee_id ORDER BY t.id DESC) rn FROM training_audience r JOIN training t ON t.id=r.training_id WHERE t.assessment_id=#{id}) ranked WHERE rn=1) dept ON dept.employee_id=ap.employee_id WHERE a.task_id=#{id} <if test="!includeRetake">AND NOT <include refid="hasNewerSubmission"/></if> <choose><when test="includeRetake">ORDER BY ap.id,a.attempt_no,a.id</when><otherwise>ORDER BY a.id DESC</otherwise></choose></select>
+  <select id="records" resultType="map">
+    SELECT a.id, tp.name AS paperName,
+      COALESCE(NULLIF(ap.candidate_name,''),ap.phone,'匿名考生') AS candidateName, ap.phone,
+      dept.department_id AS departmentId, dept.department_name AS departmentName,
+      CASE WHEN a.status='SUBMITTED' THEN a.score END AS score, a.total_score AS totalScore,
+      CASE WHEN a.status='SUBMITTED' THEN a.passed END AS passed, a.attempt_no AS attemptNo,
+      a.started_at AS startedAt, a.submitted_at AS submittedAt,
+      CASE WHEN <include refid="hasNewerSubmission"/> THEN 'VOID' ELSE a.status END AS status
+    FROM assessment_attempt a
+    JOIN assessment_participant ap ON ap.id=a.participant_id
+    JOIN assessment_task task ON task.id=a.task_id
+    JOIN test_paper tp ON tp.id=task.paper_id
+    <!-- 同一考试关联多场培训时，按学员取最新一场的部门快照。 -->
+    LEFT JOIN (
+      SELECT r.employee_id, MAX(r.training_id) AS training_id
+      FROM training_audience r JOIN training t ON t.id=r.training_id
+      WHERE t.assessment_id=#{id}
+      GROUP BY r.employee_id
+    ) latest ON latest.employee_id=ap.employee_id
+    LEFT JOIN training_audience dept ON dept.training_id=latest.training_id AND dept.employee_id=latest.employee_id
+    WHERE a.task_id=#{id}
+    <if test="!includeRetake">AND NOT <include refid="hasNewerSubmission"/></if>
+    <choose>
+      <when test="includeRetake">ORDER BY ap.id,a.attempt_no,a.id</when>
+      <otherwise>ORDER BY a.id DESC</otherwise>
+    </choose>
+  </select>
   <select id="statisticsOverview" resultType="map">
     SELECT COUNT(*) AS participantCount,AVG(CASE WHEN a.status='SUBMITTED' THEN a.score END) AS averageScore,
       AVG(CASE WHEN a.status='SUBMITTED' THEN IF(a.passed,100,0) END) AS passRate,
