@@ -34,17 +34,17 @@ class OrganizationServiceTest {
     var service = new OrganizationService(repository, mock(RequiredTrainingAssignmentService.class));
     var day = LocalDate.of(2026, 12, 10);
     var push = Instant.parse("2026-12-10T15:59:59.999Z");
-    when(repository.findEmployeesWithPushTime(eq(1L), anyMap())).thenAnswer(call -> List.of(
+    when(repository.findEmployeesWithDates(eq(1L), anyMap())).thenAnswer(call -> List.of(
         new java.util.LinkedHashMap<String, Object>(Map.of("id", 2L, "pushedAt", push.toEpochMilli()))));
 
-    assertFalse(service.employees(null, null, false).get(0).containsKey("pushedAt"));
+    assertFalse(service.employees(null, null, false, null, null, false).get(0).containsKey("pushedAt"));
     verify(repository).findEmployees(1L);
-    assertEquals(push.toString(), service.employees(null, null, true).get(0).get("pushedAt"));
-    assertEquals(push.toString(), service.employees(day, day, false).get(0).get("pushedAt"));
-    verify(repository).findEmployeesWithPushTime(eq(1L), argThat(filters ->
+    assertEquals(push.toString(), service.employees(null, null, true, null, null, false).get(0).get("pushedAt"));
+    assertEquals(push.toString(), service.employees(day, day, false, null, null, false).get(0).get("pushedAt"));
+    verify(repository).findEmployeesWithDates(eq(1L), argThat(filters ->
         day.atStartOfDay().equals(filters.get("inviteStart"))
             && day.plusDays(1).atStartOfDay().equals(filters.get("inviteEnd"))));
-    assertThrows(BusinessException.class, () -> service.employees(day, day.minusDays(1), true));
+    assertThrows(BusinessException.class, () -> service.employees(day, day.minusDays(1), true, null, null, false));
   }
 
   @Test void newEmployeeStoresTrimmedEmailWithoutPassword() {

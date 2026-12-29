@@ -134,19 +134,19 @@ public class TrainingReminderMailer {
 
   /** 每个收件人单独发送，返回发送失败的地址，供管理端定向重试。 */
   public List<Failure> sendOverdueRoster(List<String> recipients, byte[] workbook, int rows) {
-    return sendRoster(recipients, workbook, rows, "逾期需跟进人员清单", "逾期情况", true);
+    return sendRoster(recipients, workbook, rows, "逾期需跟进人员清单", "条培训记录", "逾期情况", true);
   }
 
   public List<Failure> sendIncompleteRoster(List<String> recipients, byte[] workbook, int rows) {
-    return sendRoster(recipients, workbook, rows, "未完成人员清单", "学习进度", true);
+    return sendRoster(recipients, workbook, rows, "未完成人员清单", "条培训记录", "学习进度", true);
   }
 
-  public List<Failure> sendFailedExamsRoster(List<String> recipients, byte[] workbook, int rows) {
-    return sendRoster(recipients, workbook, rows, "考试未通过人员清单", "考试成绩", false);
+  public List<Failure> sendFailedExamsRoster(List<String> recipients, byte[] workbook, int learnerCount) {
+    return sendRoster(recipients, workbook, learnerCount, "考试未通过人员清单", "名学员", "最后一次考试成绩", false);
   }
 
   private List<Failure> sendRoster(List<String> recipients, byte[] workbook, int rows,
-      String title, String detail, boolean datedFilename) {
+      String title, String unit, String detail, boolean datedFilename) {
     if (recipients == null || recipients.isEmpty())
       throw new BusinessException(ErrorCode.BAD_REQUEST, "请至少选择一个收件邮箱");
     var addresses = new java.util.TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
@@ -169,7 +169,7 @@ public class TrainingReminderMailer {
         helper.setFrom(from);
         helper.setTo(address);
         helper.setSubject("【e-learning】" + title);
-        helper.setText("您好，附件为培训管理员选送的" + title + "，共 " + rows + " 条培训记录。请查看附件中的培训名称和" + detail + "。");
+        helper.setText("您好，附件为培训管理员选送的" + title + "，共 " + rows + " " + unit + "。请查看附件中的培训名称和" + detail + "。");
         helper.addAttachment(filename, new org.springframework.core.io.ByteArrayResource(workbook),
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
         if (batch.get() == null) sender.send(message);
@@ -204,7 +204,7 @@ public class TrainingReminderMailer {
     message.setTo(email);
     message.setSubject("【e-learning】考试未通过提醒");
     var body = new StringBuilder().append(rows.get(0).get("name"))
-        .append("，您好！\n\n您在以下培训中的最近一次考试未通过。\n");
+        .append("，您好！\n\n您在以下培训中的考试次数已用完，最后一次考试未通过。\n");
     for (var row : rows) {
       body.append("\n").append(row.get("trainingName"));
       if (row.get("examName") instanceof String exam && !exam.isBlank())

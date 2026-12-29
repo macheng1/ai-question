@@ -28,10 +28,11 @@ import type {
   DashboardQuery,
   DashboardRow,
   DashboardStatus,
+  FailedExamDetail,
 } from "../types";
 import { StatHint } from "./StatHint";
 import { detailTitles } from "../navigation";
-import { trainingColumns, peopleColumns, pushTimeHint } from "./summaryColumns";
+import { trainingColumns, peopleColumns, effectiveDateColumn } from "./summaryColumns";
 import { ExamHistoryModal } from "./ExamHistoryModal";
 const labels: Record<string, string> = {
   NOT_STARTED: "未开始",
@@ -60,6 +61,37 @@ function statusTag(status?: string) {
   const key = status as keyof typeof colors;
   return <Tag color={colors[key] || "grey"}>{labels[key] || "—"}</Tag>;
 }
+function failedResultColumns<T extends DashboardRow | FailedExamDetail>(compact: boolean): ColumnProps<T>[] {
+  return [
+    { title: "考试名称", dataIndex: "examName", width: 200 },
+    {
+      title: "考试成绩",
+      width: 125,
+      render: (_, row) => row.score == null ? "—" : (
+        <span className="whitespace-nowrap tabular-nums text-slate-500">
+          <strong className="text-red-600">{row.score}</strong> / {row.totalScore ?? "—"}
+        </span>
+      ),
+    },
+    { title: "及格分", width: 90, render: (_, row) => row.passScore ?? "—" },
+    {
+      title: "考试状态",
+      width: 158,
+      fixed: compact ? undefined : "right",
+      render: (_, row) => (
+        <Space wrap>
+          {statusTag(row.examStatus)}
+          {row.resultVisible === false && <Tag color="grey">未公布</Tag>}
+        </Space>
+      ),
+    },
+  ];
+}
+
+function attemptText(row: DashboardRow | FailedExamDetail) {
+  return row.maxAttempts ? `${row.attemptCount} / ${row.maxAttempts} 次` : `${row.attemptCount} 次`;
+}
+
 export function DashboardDetails({
   data,
   query,
@@ -88,13 +120,16 @@ export function DashboardDetails({
   const selectable = summary || Boolean(scope);
   const selectionWidth = compact ? 48 : 64;
   const [historyRow, setHistoryRow] = useState<DashboardRow>();
+  const [failedRow, setFailedRow] = useState<DashboardRow>();
   const failedExams = scope === "failedExams";
+  // 旧接口每场考试返回一行，不能把旧分页的记录数当作学员数。
+  const groupedFailures = failedExams && data.rows.every(row => row.failedExamDetails != null);
   const groupedRoster = scope === "incomplete" || failedExams;
   const [selected, setSelected] = useState<string[]>([]);
   const selectedKeys = new Set(selected);
   const learnerCount = scope ? selectedLearnerCount(selected) : 0;
-  const quantity = people ? "人" : summary ? "场" : "条";
-  const selectedCount = query.tab === "pendingPeople" ? learnerCount : selected.length;
+  const quantity = people || groupedFailures ? "人" : summary ? "场" : "条";
+  const selectedCount = query.tab === "pendingPeople" || groupedFailures ? learnerCount : selected.length;
   const [selecting, setSelecting] = useState(false);
   const [emailOpen, setEmailOpen] = useState(false);
   const filters = reportFilters(query);
@@ -142,26 +177,41 @@ export function DashboardDetails({
     }
   }
   const examAttempts: ColumnProps<DashboardRow> = {
-    title: "考试次数", width: compact ? 84 : 100, fixed: "right",
-    render: (_, row) => !row.attemptCount ? "—" : !hasSummary ? `${row.attemptCount} 次` : (
-      <Button theme="borderless" aria-label={`查看${row.name}的考试记录 · ${row.trainingName}`}
-        onClick={() => setHistoryRow(row)}>{row.attemptCount} 次</Button>
-    ),
+    title: groupedFailures ? summaryHeader("考试次数", "已考次数 / 该培训的考试上限，含首次。点击查看学员在筛选范围内的全部考试记录。") : "考试次数",
+    width: groupedFailures ? (compact ? 110 : 132) : (compact ? 84 : 100), fixed: "right",
+    render: (_, row) => {
+      if (!row.attemptCount) return "—";
+      const text = groupedFailures ? attemptText(row) : `${row.attemptCount} 次`;
+      return hasSummary ? (
+        <Button theme="borderless" aria-label={`查看${row.name}的考试记录 · ${row.trainingName}`}
+          onClick={() => setHistoryRow(row)}>{text}</Button>
+      ) : text;
+    },
   };
+  const trainingName = (row: DashboardRow | FailedExamDetail) => onTraining ? (
+    <Button theme="borderless" style={{ color: "#246c58", maxWidth: "100%" }}
+      onClick={() => {
+        if (failedRow) setFailedRow(undefined);
+        onTraining(row.trainingId!);
+      }}>
+      <span className="truncate" title={row.trainingName}>{row.trainingName}</span>
+    </Button>
+  ) : row.trainingName;
   const training: ColumnProps<DashboardRow> = {
     title: "培训名称",
     dataIndex: "trainingName",
     width: onTraining ? (compact ? 136 : 220) : 240,
     fixed: onTraining ? "right" : undefined,
-    render: (_, row) => onTraining ? (
-      <Button
-        theme="borderless"
-        style={{ color: "#246c58", maxWidth: "100%" }}
-        onClick={() => onTraining?.(row.trainingId!)}
-      >
-        <span className="truncate" title={row.trainingName}>{row.trainingName}</span>
-      </Button>
-    ) : row.trainingName,
+    render: (_, row) => {
+      const name = trainingName(row);
+      const count = row.failedExamDetails?.length ?? 0;
+      if (!failedExams || count < 2) return name;
+      return <div className="flex flex-col items-start">
+        {name}
+        <Button size="small" theme="borderless" aria-label={`查看${row.name}全部 ${count} 场未通过培训`}
+          onClick={() => setFailedRow(row)}>查看全部 {count} 场</Button>
+      </div>;
+    },
   };
   const overdueReasons: ColumnProps<DashboardRow> = {
     title: "逾期情况", width: 200,
@@ -184,28 +234,7 @@ export function DashboardDetails({
         ] : failedExams ? [
           { title: "姓名", dataIndex: "name", width: 110 },
           { title: "部门", width: 130, render: (_, row) => row.departmentName || "—" },
-          { title: "考试名称", dataIndex: "examName", width: 200 },
-          {
-            title: "考试成绩",
-            width: 125,
-            render: (_, row) => row.score == null ? "—" : (
-              <span className="whitespace-nowrap tabular-nums text-slate-500">
-                <strong className="text-red-600">{row.score}</strong> / {row.totalScore ?? "—"}
-              </span>
-            ),
-          },
-          { title: "及格分", width: 90, render: (_, row) => row.passScore ?? "—" },
-          {
-            title: "考试状态",
-            width: 158,
-            fixed: compact ? undefined : "right",
-            render: (_, row) => (
-              <Space wrap>
-                {statusTag(row.examStatus)}
-                {row.resultVisible === false && <Tag color="grey">未公布</Tag>}
-              </Space>
-            ),
-          },
+          ...failedResultColumns<DashboardRow>(compact),
           training,
           examAttempts,
         ] : [
@@ -213,12 +242,7 @@ export function DashboardDetails({
             { title: "姓名", dataIndex: "name", width: 110 },
             { title: "手机号", dataIndex: "phone", width: 140 },
             { title: "部门", dataIndex: "departmentName", width: 140 },
-            ...(query.tab !== "exams" && (hasSummary || query.tab !== "learners") ? [{
-              title: summaryHeader("推送时间", pushTimeHint),
-              dataIndex: "pushedAt",
-              width: 190,
-              render: formatBeijingTime,
-            }] : []),
+            ...(query.tab !== "exams" && (hasSummary || query.tab !== "learners") ? [effectiveDateColumn] : []),
           ]),
           ...(!onTraining ? [training] : []),
           ...(query.tab === "exams"
@@ -330,6 +354,19 @@ export function DashboardDetails({
   return (
     <Card bodyStyle={{ padding: 0 }} className="min-w-0">
       {historyRow && <ExamHistoryModal row={historyRow} query={query} onClose={() => setHistoryRow(undefined)} />}
+      {failedRow && <Modal visible title={`${failedRow.name} · 考试未通过明细`}
+        width="min(960px, calc(100vw - 24px))" style={{ top: 24 }}
+        bodyStyle={{ maxHeight: "calc(100vh - 180px)", overflowY: "auto" }}
+        onCancel={() => setFailedRow(undefined)} footer={<Button onClick={() => setFailedRow(undefined)}>关闭</Button>}>
+        <p className="mb-3 text-sm text-slate-500">每场培训显示最后一次考试成绩，按交卷时间从新到旧排列。</p>
+        <Table<FailedExamDetail> rowKey="trainingId" dataSource={failedRow.failedExamDetails}
+          pagination={{ pageSize: 10 }} scroll={{ x: "max(100%, 905px)" }}
+          columns={[
+            { title: "已考 / 上限", width: 132, render: (_, item) => attemptText(item) },
+            ...failedResultColumns<FailedExamDetail>(compact),
+            { title: "培训名称", width: compact ? 136 : 200, fixed: "right", render: (_, item) => trainingName(item) },
+          ]} />
+      </Modal>}
       <Modal title="需核对的学员" visible={notifyFailures.length > 0} onCancel={() => setNotifyFailures([])} footer={<Button onClick={() => setNotifyFailures([])}>关闭</Button>}>
         <div className="max-h-96 overflow-auto"><table className="w-full text-left text-sm"><thead><tr><th>学员</th><th>原因</th></tr></thead><tbody>{notifyFailures.map(item => <tr key={item.employeeId}><td className="py-2 pr-3">{item.name}</td><td>{item.reason}</td></tr>)}</tbody></table></div>
       </Modal>
@@ -338,8 +375,9 @@ export function DashboardDetails({
           <span className="inline-flex items-center gap-1">
             <strong>{detailTitles[query.tab]}</strong>
             {summary && <Tag color="blue" className="ml-1">{data.total} {quantity}</Tag>}
-            {failedExams && <Tag color="red" className="ml-1">{query.employeeId != null
-              ? `${data.total} 场` : `${hasSummary ? `${data.overview.failedPeople} 人 · ` : ""}${data.total} 人次`}</Tag>}
+            {failedExams && <Tag color="red" className="ml-1">
+              {hasSummary ? `${data.overview.failedPeople} 人` : `${data.total} ${query.employeeId == null ? "人次" : "场"}`}
+            </Tag>}
             {query.tab === "logs" && (
               <StatHint
                 label="学习日志"
@@ -355,7 +393,9 @@ export function DashboardDetails({
           </span>
           <span className={`${failedExams ? "mt-1 block" : "ml-3"} text-xs text-slate-500`}>
             {failedExams
-              ? "按最近一次考试记录统计，仅包含已判分且未通过的记录。通知学员时自动跳过未公布的成绩。"
+              ? groupedFailures
+                ? "仅列出考试次数已达培训上限（含首次）且最后一次已判分、未通过的学员。每人一行，多场时展示最近一场。通知时跳过未公布的成绩。"
+                : "按最近一次考试记录统计，仅包含已判分且未通过的记录。通知学员时自动跳过未公布的成绩。"
               : people ? "每位学员一行，点击学习日志查看培训记录"
               : query.tab === "trainings" ? "点击人数查看对应学员"
               : learnerLog ? "包含尚未开始的培训"
@@ -371,7 +411,7 @@ export function DashboardDetails({
           {selectable && (
             <>
               {selected.length > 0 && <span className="text-xs text-slate-500">
-                已选 {selectedCount} {quantity}{scope && !people && `，共 ${learnerCount} 名学员`}
+                已选 {selectedCount} {quantity}{scope && !people && !groupedFailures && `，共 ${learnerCount} 名学员`}
               </span>}
               <Button loading={selecting} disabled={loading || notifying || selecting || !data.total}
                 onClick={selectAllRecords}>选择全部 {data.total} {quantity}</Button>
@@ -379,7 +419,7 @@ export function DashboardDetails({
             </>
           )}
           {scope && <>
-            <Button theme="solid" loading={notifying} disabled={!selected.length || loading || notifying || selecting} onClick={notifyLearners}>通知学员{!failedExams && `（${learnerCount}）`}</Button>
+            <Button theme="solid" loading={notifying} disabled={!selected.length || loading || notifying || selecting} onClick={notifyLearners}>通知学员（{learnerCount}）</Button>
             <Button disabled={!selected.length || loading || notifying || selecting} onClick={() => setEmailOpen(true)}>转发名单</Button>
           </>}
           {(summary || (hasSummary && query.tab === "learners") || query.tab === "logs" || groupedRoster) && (
@@ -413,7 +453,7 @@ export function DashboardDetails({
           render: (_: unknown, row: DashboardRow) => {
             const keys = rowKeys(query.tab, row);
             const checked = keys.length > 0 && keys.every(key => selectedKeys.has(key));
-            return <Checkbox aria-label={`选择 ${row.name}${row.trainingName ? " · " + row.trainingName : ""}`}
+            return <Checkbox aria-label={`选择 ${row.name}${!groupedFailures && row.trainingName ? " · " + row.trainingName : ""}`}
               disabled={loading || notifying || selecting || !keys.length}
               checked={checked} indeterminate={!checked && keys.some(key => selectedKeys.has(key))}
               onChange={e => setSelected(prev => toggleRowKeys(query.tab, prev, row, Boolean(e.target.checked)))} />;
@@ -422,7 +462,7 @@ export function DashboardDetails({
         dataSource={data.rows}
         loading={loading}
         rowKey={(row) =>
-          String(row?.id ?? `${row?.trainingId}-${row?.employeeId}`)
+          groupedFailures ? String(row?.employeeId) : String(row?.id ?? `${row?.trainingId}-${row?.employeeId}`)
         }
         empty="暂无符合条件的数据"
         scroll={{

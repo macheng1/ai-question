@@ -46,6 +46,12 @@ class DashboardRosterTest {
   private Map<String,Object> exam(long training, long employee, boolean visible) {
     var item = new HashMap<>(row(training, employee));
     item.put("resultVisible", visible);
+    item.put("attemptCount", 2);
+    item.put("maxAttempts", 2);
+    item.put("score", 48);
+    item.put("passed", false);
+    item.put("examStatus", "FAILED");
+    item.put("attemptId", training);
     return item;
   }
 
@@ -121,6 +127,28 @@ class DashboardRosterTest {
     }
   }
 
+  @Test void failedExamForwardCountsPeopleAndOnlyIncludesTheSelectedTrainings() throws Exception {
+    when(dashboard.exportFailedExams(4, DashboardFilters.of(null, null, null, null, null, null, null, null)))
+        .thenReturn(List.of(exam(1,7,true), exam(2,7,true), exam(3,7,true), exam(4,8,true)));
+    mvc.perform(post("/management/dashboard/failedExams/email").contentType(MediaType.APPLICATION_JSON)
+        .content("""
+            {"records":["1-7","2-7","2-7"],"recipients":["a@example.com"]}
+            """)).andExpect(status().isOk());
+    var file = org.mockito.ArgumentCaptor.forClass(byte[].class);
+    verify(mailer).sendFailedExamsRoster(eq(List.of("a@example.com")),file.capture(),eq(1));
+    try (var book = new org.apache.poi.xssf.usermodel.XSSFWorkbook(new java.io.ByteArrayInputStream(file.getValue()))) {
+      var summary = book.getSheetAt(0);
+      assertEquals(1, summary.getLastRowNum());
+      assertEquals("学员7", summary.getRow(1).getCell(0).getStringCellValue());
+      assertEquals("培训2", summary.getRow(1).getCell(2).getStringCellValue());
+      assertEquals(2, summary.getRow(1).getCell(9).getNumericCellValue());
+      var details = book.getSheet("未通过培训明细");
+      assertEquals(2, details.getLastRowNum());
+      assertEquals(Set.of("培训1", "培训2"), Set.of(details.getRow(1).getCell(2).getStringCellValue(),
+          details.getRow(2).getCell(2).getStringCellValue()));
+    }
+  }
+
   @Test void overdueLearnerMailMasksUnpublishedResultsWithoutChangingAdminReasons() throws Exception {
     var hidden = exam(1,7,false);
     var visible = exam(2,7,true);
@@ -158,7 +186,10 @@ class DashboardRosterTest {
   }
 
   @Test void forwardsOnlySelectedRecordsAndPreservesOverdueRoute() throws Exception {
-    when(dashboard.exportRoster(4, DashboardFilters.of(null, null, null, null, null, null, null, null), "ALL")).thenReturn(List.of(row(1,7),row(2,7)));
+    var selected = new HashMap<>(row(2,7));
+    selected.put("effectiveDate","2027-01-05");
+    selected.put("pushedAt","2026-12-01T00:00:00Z");
+    when(dashboard.exportRoster(4, DashboardFilters.of(null, null, null, null, null, null, null, null), "ALL")).thenReturn(List.of(row(1,7),selected));
     mvc.perform(post("/management/dashboard/incomplete/email").contentType(MediaType.APPLICATION_JSON)
         .content("""
             {"records":["2-7"],"recipients":["a@example.com"]}
@@ -168,6 +199,8 @@ class DashboardRosterTest {
     try (var book = new org.apache.poi.xssf.usermodel.XSSFWorkbook(new java.io.ByteArrayInputStream(file.getValue()))) {
       assertEquals(1,book.getSheetAt(0).getLastRowNum());
       assertEquals("培训2",book.getSheetAt(0).getRow(1).getCell(3).getStringCellValue());
+      assertEquals("预计入职时间",book.getSheetAt(0).getRow(0).getCell(10).getStringCellValue());
+      assertEquals("2027-01-05",book.getSheetAt(0).getRow(1).getCell(10).getStringCellValue());
     }
     when(dashboard.overdueRows(4, DashboardFilters.of(null, null, null, null, null, null, null, null))).thenReturn(List.of(row(3,7)));
     when(dashboard.learnerEmails(4,Set.of(7L))).thenReturn(Map.of(7L,"a@example.com"));

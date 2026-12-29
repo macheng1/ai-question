@@ -23,16 +23,20 @@
     WHERE b.enterprise_id=#{owner} AND b.status IN ('COMPLETED', 'PARTIAL')
       AND bi.result IN ('CREATED', 'UPDATED', 'UNCHANGED')
   </sql>
-  <!-- 先取该学员最近一次成功推送的非空预计入职日期，再筛日期，避免改期前的记录仍然命中。 -->
+  <!-- 学员管理和概览共用同一日期。先从成功记录中取最新的非空值，避免改期前的记录仍然命中。 -->
+  <sql id="latestEffectiveDate">
+    SELECT bi.effective_date
+    <include refid="com.aiquestion.repository.DashboardRepository.successfulPushes"/>
+      AND bi.employee_id=${employee} AND bi.effective_date IS NOT NULL
+    ORDER BY b.created_at DESC, b.id DESC, bi.id DESC
+    LIMIT 1
+  </sql>
+  <sql id="effectiveDateColumn">
+    CAST((<include refid="com.aiquestion.repository.DashboardRepository.latestEffectiveDate"/>) AS CHAR(10)) AS effectiveDate
+  </sql>
   <sql id="effectiveDateCondition">
     <if test="filters.containsKey('effectiveStart') or filters.containsKey('effectiveEnd')">
-      AND (
-        SELECT bi.effective_date
-        <include refid="com.aiquestion.repository.DashboardRepository.successfulPushes"/>
-          AND bi.employee_id=${employee} AND bi.effective_date IS NOT NULL
-        ORDER BY b.created_at DESC, b.id DESC, bi.id DESC
-        LIMIT 1
-      )
+      AND (<include refid="com.aiquestion.repository.DashboardRepository.latestEffectiveDate"/>)
       <choose>
         <when test="filters.containsKey('effectiveStart') and filters.containsKey('effectiveEnd')">
           BETWEEN #{filters.effectiveStart} AND #{filters.effectiveEnd}
@@ -91,6 +95,9 @@ SELECT t.id trainingId,t.name trainingName,t.assessment_id assessmentId,t.end_at
  ta.employee_id employeeId,ta.candidate_name name,ta.phone,ta.department_id departmentId,ta.department_name departmentName,
  <if test="filters.containsKey('includeEmail')">employee.email,</if>
  <if test="filters.containsKey('includePushTime')">invitations.pushedAt,</if>
+ <if test="filters.containsKey('includeEffectiveDate')">
+   <include refid="effectiveDateColumn"><property name="employee" value="ta.employee_id"/></include>,
+ </if>
  s.id sessionId,s.started_at startedAt,s.completed_at confirmedAt,
  COALESCE(tv.cnt,0)-(SELECT COUNT(*) FROM training_video_exemption ex JOIN training_video v ON v.id=ex.video_id WHERE ex.employee_id=ta.employee_id AND v.training_id=t.id)+COALESCE(tm.cnt,0) totalUnits,
  COALESCE(vp.completedCnt,0)+COALESCE(mp.completedCnt,0) completedUnits,
@@ -99,6 +106,9 @@ SELECT t.id trainingId,t.name trainingName,t.assessment_id assessmentId,t.end_at
  vp.videoCompletedAt,
  mp.readingCompletedAt,
  a.end_at examEnd,a.name examName,
+ <!-- 与考试入口一致：次数包含首次，未开启重考时只能考一次。概览卡片也需要该上限。 -->
+ CASE WHEN a.id IS NULL THEN NULL
+      WHEN a.allow_retake AND a.max_attempts &gt; 1 THEN a.max_attempts ELSE 1 END maxAttempts,
  <if test="filters.containsKey('includeResultVisibility')">a.show_result_immediately resultVisible,</if>
  <if test="filters.containsKey('includeExamDetails')">
    paper.pass_score passScore,

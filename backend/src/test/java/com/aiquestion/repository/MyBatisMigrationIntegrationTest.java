@@ -801,9 +801,33 @@ class MyBatisMigrationIntegrationTest {
     return data.at("/rows/0");
   }
 
+  @Test void failedRosterRechecksTheConfiguredLimitAcrossHistoricalParticipantRecords() throws Exception {
+    long exam = createExam(), training = createTraining(exam, false);
+    jdbc.update("UPDATE assessment_task SET allow_retake=1,max_attempts=2 WHERE id=?", exam);
+    hrAttempt(exam, "SUBMITTED", false);
+    var keys = "/management/dashboard/failedExams/keys";
+    assertTrue(request(get(keys).header("Authorization", authorization), Map.of()).isEmpty());
+
+    long last = hrAttempt(exam, "SUBMITTED", false);
+    jdbc.update("UPDATE assessment_attempt SET score=41,total_score=100,submitted_at=CURRENT_TIMESTAMP(3) WHERE id=?", last);
+    var row = failedExamRow(training);
+    assertEquals(2, row.path("attemptCount").asInt());
+    assertEquals(2, row.path("maxAttempts").asInt());
+    assertEquals(41, row.path("score").asInt());
+    assertEquals(json.valueToTree(List.of(training + "-" + employee)),
+        request(get(keys).header("Authorization", authorization), Map.of()));
+
+    jdbc.update("UPDATE assessment_task SET max_attempts=4 WHERE id=?", exam);
+    assertTrue(request(get(keys).header("Authorization", authorization), Map.of()).isEmpty());
+    var summary = request(get("/management/dashboard").header("Authorization", authorization), Map.of());
+    assertEquals(0, summary.at("/overview/failedPeople").asInt(-1));
+    assertEquals(0, summary.at("/overview/failedExams").asInt(-1));
+  }
+
   @Test void dashboardEffectiveDateAndRetakeHistoryUseTheSameScopeOnMySql() throws Exception {
     long exam = createExam();
     createTraining(exam, false);
+    learning.learning(exam, employee, "测试学员", phone);
     hrAttempt(exam, "SUBMITTED", false);
     long latest = hrAttempt(exam, "SUBMITTED", true);
     long batch = insert("INSERT INTO pre_onboarding_batch(enterprise_id,source_system,batch_code,status) VALUES(?,'HR','date-retake','PARTIAL')", owner);
@@ -812,12 +836,14 @@ class MyBatisMigrationIntegrationTest {
         VALUES(?,?,'测试学员',?,'CREATED','2026-12-01'),(?,?,'测试学员',?,'UPDATED','2026-12-20')
         """, batch, employee, phone, batch, employee, phone);
 
-    for (String tab : List.of("trainings", "logs", "failedExams")) {
+    for (String tab : List.of("trainings", "logs", "people", "learners", "failedExams")) {
       var result = request(get("/management/dashboard").header("Authorization", authorization)
           .param("tab", tab).param("effectiveStart", "2026-12-20").param("effectiveEnd", "2026-12-20"), Map.of());
       assertEquals(1, result.at("/overview/assigned").asInt());
       assertEquals(1, result.at("/overview/passed").asInt());
       assertEquals(tab.equals("failedExams") ? 0 : 1, result.path("total").asInt());
+      if (List.of("logs", "people", "learners").contains(tab))
+        assertEquals("2026-12-20", result.at("/rows/0/effectiveDate").asText(), tab);
     }
     var history = request(get("/management/dashboard/exam-history").header("Authorization", authorization)
         .param("employeeId", Long.toString(employee)).param("effectiveStart", "2026-12-20"), Map.of());
@@ -875,24 +901,61 @@ class MyBatisMigrationIntegrationTest {
     assertEquals(0, json.readTree(foreign.getContentAsString()).at("/data/overview/assigned").asInt());
   }
 
+  private void seedEmployeePushHistory() {
+    var results = List.of("CREATED", "UPDATED", "UNCHANGED", "FAILED");
+    // 改期后又收到空日期和失败记录，最近成功推送日为 12 日，最近有效入职日期仍为 20 日。
+    var dates = Arrays.asList("2026-12-25", "2026-12-20", null, "2026-12-26");
+    for (int i = 0; i < results.size(); i++) {
+      long batch = insert("INSERT INTO pre_onboarding_batch(enterprise_id,source_system,batch_code,status,created_at) VALUES(?,'HR',?,?,?)",
+          owner, "repeat-" + i, i >= 2 ? "PARTIAL" : "COMPLETED",
+          List.of("2026-12-10 23:59:59.999", "2026-12-11 00:00:00.000", "2026-12-12 10:30:00.000", "2026-12-13 12:00:00.000").get(i));
+      jdbc.update("INSERT INTO pre_onboarding_batch_item(batch_id,employee_id,name,phone,result,effective_date) VALUES(?,?,'测试学员',?,?,?)",
+          batch, employee, phone, results.get(i), dates.get(i));
+    }
+  }
+
+  @Test void employeeDirectoryAndDashboardUseTheLatestNonEmptySuccessfulEffectiveDate() throws Exception {
+    long training = createTraining(null, false);
+    learning.learning(-training, "测试学员", phone);
+    String directory = "/management/employees";
+    var empty = request(get(directory).header("Authorization", authorization).param("includeEffectiveDate", "true"), Map.of());
+    assertEquals(1, empty.size());
+    assertTrue(empty.at("/0/effectiveDate").isNull());
+
+    seedEmployeePushHistory();
+    String day = "2026-12-20";
+    for (var params : List.of(Map.of("includeEffectiveDate", "true"), Map.of("effectiveStart", day),
+        Map.of("effectiveEnd", day), Map.of("effectiveStart", day, "effectiveEnd", day))) {
+      var query = get(directory).header("Authorization", authorization);
+      params.forEach((key, value) -> query.param(key, value));
+      var rows = request(query, Map.of());
+      assertEquals(1, rows.size());
+      assertEquals(day, rows.at("/0/effectiveDate").asText(), params.toString());
+    }
+    for (String tab : List.of("people", "pendingPeople", "learners", "logs", "incomplete")) {
+      var data = request(get("/management/dashboard").header("Authorization", authorization).param("tab", tab), Map.of());
+      assertEquals(1, data.path("total").asInt(), tab);
+      assertEquals(day, data.at("/rows/0/effectiveDate").asText(), tab);
+    }
+    assertEquals(0, request(get(directory).header("Authorization", authorization)
+        .param("effectiveStart", "2026-12-25"), Map.of()).size());
+    assertEquals(0, request(get(directory).header("Authorization", authorization)
+        .param("effectiveEnd", "2026-12-19"), Map.of()).size());
+    mvc.perform(get(directory).header("Authorization", authorization)
+        .param("effectiveStart", "2026-12-21").param("effectiveEnd", day)).andExpect(status().isBadRequest());
+  }
+
   @Test void employeeAndDashboardPushTimesUseTheLatestSuccessfulItemInsideTheSelectedDates() throws Exception {
     long training = createTraining(null, false);
     learning.learning(-training, "测试学员", phone);
     var directory = "/management/employees";
     assertTrue(request(get(directory).header("Authorization", authorization).param("includePushTime", "true"),
         Map.of()).at("/0/pushedAt").isNull());
-    var results = List.of("CREATED", "UPDATED", "UNCHANGED", "FAILED");
-    for (int i = 0; i < results.size(); i++) {
-      long batch = insert("INSERT INTO pre_onboarding_batch(enterprise_id,source_system,batch_code,status,created_at) VALUES(?,'HR',?,?,?)",
-          owner, "repeat-" + i, i >= 2 ? "PARTIAL" : "COMPLETED",
-          List.of("2026-12-10 23:59:59.999", "2026-12-11 00:00:00.000", "2026-12-12 10:30:00.000", "2026-12-13 12:00:00.000").get(i));
-      // 即使失败明细关联了学员，也不能覆盖上一次成功推送时间。
-      jdbc.update("INSERT INTO pre_onboarding_batch_item(batch_id,employee_id,name,phone,result) VALUES(?,?,'测试学员',?,?)",
-          batch, employee, phone, results.get(i));
-    }
+    seedEmployeePushHistory();
     var list = request(get(directory).header("Authorization", authorization), Map.of());
     assertEquals(1, list.size());
     assertFalse(list.get(0).has("pushedAt"));
+    assertFalse(list.get(0).has("effectiveDate"));
     for (String day : List.of("", "2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13")) {
       var employees = get(directory).header("Authorization", authorization).param("includePushTime", "true");
       if (!day.isEmpty()) employees.param("inviteStart", day).param("inviteEnd", day);
@@ -915,6 +978,8 @@ class MyBatisMigrationIntegrationTest {
         assertEquals(rows.size(), data.path("total").asInt());
         assertEquals(rows.size(), data.at("/overview/assigned").asInt());
         assertEquals(rows.at("/0/pushedAt"), data.at("/rows/0/pushedAt"));
+        // 旧推送时间条件只限制推送记录，不应把预计入职日期回退为当时的旧值。
+        if (!rows.isEmpty()) assertEquals("2026-12-20", data.at("/rows/0/effectiveDate").asText(), tab);
       }
     }
     mvc.perform(get(directory).header("Authorization", authorization)

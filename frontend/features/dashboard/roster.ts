@@ -39,10 +39,14 @@ export function notificationSummary(result: LearnerNotificationResult) {
   return { level: "warning", message: [`已通知 ${sent} 人`, ...details].join("，") } as const;
 }
 
-// 人员行勾选后，通知和转发仍使用原接口的「培训-学员」键，只包含待完成培训。
+// 每人一行的名单仍用「培训-学员」键发送，保留筛选范围内每场符合条件的培训。
 export function rowKeys(tab: DashboardTab, row: DashboardRow): string[] {
   if (tab === "trainings") return [String(row.id)];
   if (tab === "people") return [String(row.employeeId)];
+  if (tab === "failedExams" && row.failedExamDetails) {
+    if (row.employeeId == null) return [];
+    return row.failedExamDetails.map(item => `${item.trainingId}-${row.employeeId}`);
+  }
   if (tab === "pendingPeople") {
     if (row.employeeId == null) return [];
     return (row.pendingTrainingIds ?? []).map(id => `${id}-${row.employeeId}`);
@@ -57,9 +61,10 @@ export function toggleKeys(selected: string[], keys: string[], checked: boolean)
 }
 
 export function toggleRowKeys(tab: DashboardTab, selected: string[], row: DashboardRow, checked: boolean): string[] {
-  if (tab !== "pendingPeople") return toggleKeys(selected, rowKeys(tab, row), checked);
+  if (tab !== "pendingPeople" && !(tab === "failedExams" && row.failedExamDetails))
+    return toggleKeys(selected, rowKeys(tab, row), checked);
   if (row.employeeId == null) return selected;
-  // 翻页期间待完成场次可能变化。按学员清除全部旧键，重新勾选时只加入当前场次。
+  // 翻页期间名单可能变化。按学员清除全部旧键，重新勾选时只加入当前场次。
   const suffix = `-${row.employeeId}`;
   const others = selected.filter(key => !key.endsWith(suffix));
   return checked ? toggleKeys(others, rowKeys(tab, row), true) : others;

@@ -100,8 +100,8 @@ public final class DashboardPdfExporter {
       text(failedLabel,M+12,y+20,10,MUTED);
       text(failedValue,M+12,y+49,fit(failedValue,cw-24,20),RED);
       float infoX=M+cw+gap+12;
-      text(personal?"每场培训只看最近一次考试记录。":"每场培训取最近一次作答，多场未通过的学员只计一人。",infoX,y+25,10,INK);
-      text("未参加、考试中和待批阅的记录均不计入。",infoX,y+44,9,MUTED);
+      text("达到考试次数上限，最后一次考试已判分且未通过。",infoX,y+25,10,INK);
+      text(personal?"每场培训单独判断，待批阅时暂不计入。":"每场培训单独判断，同一学员只计一次。",infoX,y+44,9,MUTED);
       y+=92;section(personal?"培训完成分布（场）":"培训完成分布（人次）");
       long[] counts={o.completed(),o.inProgress(),o.notStarted()};String[] names={"已完成","进行中","未开始"};Color[] colors={GREEN,AMBER,new Color(174,189,184)};
       if(o.assigned()==0) paragraph("暂无培训名单。无统计分母的比例显示为 —。",10,MUTED,17);
@@ -142,7 +142,7 @@ public final class DashboardPdfExporter {
         personal ? "培训完成率 = 已完成场次 ÷ 应完成场次。考试通过率 = 通过场次 ÷ 应考场次。"
             : "培训完成率 = 已完成人次 ÷ 应完成人次。考试通过率 = 通过人次 ÷ 应考人次。",
         "考试通过率取最近一次作答的结果。未考和待批阅均计入分母。",
-        failedLabel+"仅统计各场培训最近一次作答已判分且未通过的情况。培训已完成的学员也可能考试未通过。",
+        failedLabel+"仅统计已用完考试次数且最后一次考试判分后未通过的情况。次数上限包含首次考试，关闭重考时为一次。",
         personal ? "待完成课程包括未开始和进行中的培训，含逾期培训。"
             : "至少有一场培训未完成的学员计入待完成人数，含逾期培训。全部未开始的学员记为未开始，其余待完成学员记为进行中。",
         "有效学习时长：累计视频和材料的有效学习时间，按时、分、秒显示。",

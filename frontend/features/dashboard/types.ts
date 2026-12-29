@@ -52,17 +52,22 @@ export type DashboardRow = {
   resultVisible?: boolean;
   examName?: string;
   attemptCount?: number;
+  maxAttempts?: number;
+  failedExamDetails?: FailedExamDetail[];
   attemptId?: number;
   score?: number | null;
   totalScore?: number;
   passScore?: number | null;
   durationSeconds?: number | null;
-  pushedAt?: string | null;
+  effectiveDate?: string | null;
   startedAt?: string;
   completedAt?: string;
   submittedAt?: string;
   missingDuration?: number;
 };
+export type FailedExamDetail = Pick<DashboardRow,
+  "trainingName" | "examName" | "attemptCount" | "maxAttempts" | "examStatus" | "resultVisible" |
+  "score" | "totalScore" | "passScore" | "submittedAt"> & { trainingId: number };
 export type CompletionTraining = { id: number; name: string };
 export type CompletionPage = {
   rows: {

@@ -28,11 +28,16 @@ public class OrganizationService {
         return persistence.findEmployees(ManagementAccess.userId());
     }
 
-    public List<Map<String, Object>> employees(LocalDate inviteStart, LocalDate inviteEnd, boolean includePushTime) {
-        if (!includePushTime && inviteStart == null && inviteEnd == null) return employees();
-        var filters = InvitationTime.filters(inviteStart, inviteEnd);
-        var employees = persistence.findEmployeesWithPushTime(ManagementAccess.userId(), filters);
-        employees.forEach(InvitationTime::normalize);
+    public List<Map<String, Object>> employees(LocalDate inviteStart, LocalDate inviteEnd, boolean includePushTime,
+            LocalDate effectiveStart, LocalDate effectiveEnd, boolean includeEffectiveDate) {
+        boolean withPushTime = includePushTime || inviteStart != null || inviteEnd != null;
+        boolean withEffectiveDate = includeEffectiveDate || effectiveStart != null || effectiveEnd != null;
+        if (!withPushTime && !withEffectiveDate) return employees();
+        var filters = InvitationTime.filters(inviteStart, inviteEnd, effectiveStart, effectiveEnd);
+        if (withPushTime) filters.put("includePushTime", true);
+        if (withEffectiveDate) filters.put("includeEffectiveDate", true);
+        var employees = persistence.findEmployeesWithDates(ManagementAccess.userId(), filters);
+        if (withPushTime) employees.forEach(InvitationTime::normalize);
         return employees;
     }
 

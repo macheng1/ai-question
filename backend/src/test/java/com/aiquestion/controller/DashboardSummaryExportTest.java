@@ -51,7 +51,7 @@ class DashboardSummaryExportTest {
 
   @Test void pendingRosterUsesTrainingEmployeeKeysForMailButEmployeeIdsForExport() throws Exception {
     var rows = List.<Map<String,Object>>of(Map.of("employeeId",7L,"name","张三","assigned",3,"completed",1,
-        "pending",2,"notStarted",1,"inProgress",1,"pendingTrainingIds",List.of(2L,5L),"status","IN_PROGRESS","pushedAt","2026-11-30T16:05:00Z"),
+        "pending",2,"notStarted",1,"inProgress",1,"pendingTrainingIds",List.of(2L,5L),"status","IN_PROGRESS","effectiveDate","2026-12-05"),
         Map.of("employeeId",8L,"name","李四","pendingTrainingIds",List.of(2L)));
     when(dashboard.exportSummary(4, DashboardFilters.of(null, null, null, null, null, null, null, null), "pendingPeople", "IN_PROGRESS"))
         .thenReturn(rows);
@@ -65,7 +65,8 @@ class DashboardSummaryExportTest {
       assertEquals(1,sheet.getLastRowNum());
       var row=sheet.getRow(1);
       assertEquals("张三",row.getCell(0).getStringCellValue());
-      assertEquals("2026/12/1 00:05:00",row.getCell(4).getStringCellValue());
+      assertEquals("预计入职时间",sheet.getRow(0).getCell(4).getStringCellValue());
+      assertEquals("2026-12-05",row.getCell(4).getStringCellValue());
       assertEquals(3,row.getCell(5).getNumericCellValue());
       assertEquals(1,row.getCell(7).getNumericCellValue());
       assertEquals(1,row.getCell(8).getNumericCellValue());
@@ -76,20 +77,26 @@ class DashboardSummaryExportTest {
 
   @Test void unselectedExportIncludesAllMatchesAndDetailIncludesUnstartedLearners() throws Exception {
     when(dashboard.exportSummary(4, DashboardFilters.of(null, null, null, null, null, null, null, null), "people", "ALL"))
-        .thenReturn(List.of(Map.of("employeeId",7L),Map.of("employeeId",8L)));
+        .thenReturn(List.of(Map.of("employeeId",7L,"effectiveDate",LocalDate.of(2026,12,5),"pushedAt","2026-11-30T16:05:00Z"),
+            Map.of("employeeId",8L,"pushedAt","2026-11-30T16:05:00Z")));
     mvc.perform(get(BASE+"/keys").param("tab","people"))
         .andExpect(status().isOk()).andExpect(jsonPath("$.data",org.hamcrest.Matchers.contains("7","8")));
     var bytes = mvc.perform(post(BASE+"/export").param("tab","people").contentType(MediaType.APPLICATION_JSON))
         .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
     try (var book = new XSSFWorkbook(new ByteArrayInputStream(bytes))) {
-      assertEquals(2,book.getSheet("应完成人员清单").getLastRowNum());
+      var sheet = book.getSheet("应完成人员清单");
+      assertEquals(2,sheet.getLastRowNum());
+      assertEquals("预计入职时间",sheet.getRow(0).getCell(4).getStringCellValue());
+      assertEquals("2026-12-05",sheet.getRow(1).getCell(4).getStringCellValue());
+      assertEquals("—",sheet.getRow(2).getCell(4).getStringCellValue());
     }
     when(dashboard.exportSummary(4, DashboardFilters.of(null, null, null, null, 6L, null, null, null), "learners", "PENDING"))
-        .thenReturn(List.of(Map.of("name","未学习学员","status","NOT_STARTED","trainingName","培训")));
+        .thenReturn(List.of(Map.of("name","未学习学员","status","NOT_STARTED","trainingName","培训","effectiveDate","2027-01-10")));
     var details = mvc.perform(post(BASE+"/export").param("tab","learners").param("trainingId","6")
             .param("status","PENDING")).andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
     try (var book = new XSSFWorkbook(new ByteArrayInputStream(details))) {
       assertEquals("未开始",book.getSheet("学习日志").getRow(1).getCell(4).getStringCellValue());
+      assertEquals("2027-01-10",book.getSheet("学习日志").getRow(1).getCell(15).getStringCellValue());
     }
   }
 

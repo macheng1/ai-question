@@ -55,7 +55,7 @@ public class MailJobs {
       if (selection.records().stream().anyMatch(Objects::isNull))
         throw new BusinessException(ErrorCode.BAD_REQUEST, "请检查所选名单");
       var parts = new ArrayList<Object>(List.of(cmd.kind(), cmd.scope(), new TreeSet<>(selection.records()), addresses));
-      // 仅未完成名单附件的推送时间随邀请日期范围变化，其他任务保留原去重规则。
+      // 保留旧版未完成名单的邀请日期去重规则，兼容已入队任务的重试。
       if (cmd.kind() == Kind.FORWARD && "incomplete".equals(cmd.scope())
           && (selection.inviteStart() != null || selection.inviteEnd() != null)) {
         parts.add(Objects.toString(selection.inviteStart(), ""));

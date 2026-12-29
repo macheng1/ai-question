@@ -61,7 +61,21 @@ test("reselecting after a failed notification uses the latest outstanding traini
   assert.deepEqual(toggleRowKeys("pendingPeople", next, { employeeId: 18 }, true), ["9-19"]);
 });
 
-test("individual training and exam records remain independently selectable for the same learner", () => {
+test("a failed learner selects every eligible training, independent of the latest score shown", () => {
+  const row = { employeeId: 18, trainingId: 9, failedExamDetails: [
+    { trainingId: 9, score: 42, maxAttempts: 1, resultVisible: false },
+    { trainingId: 5, score: 56, maxAttempts: 5, resultVisible: true },
+  ] };
+  const selected = toggleRowKeys("failedExams", ["5-118", "7-18"], row, true);
+  assert.deepEqual(selected, ["5-118", "9-18", "5-18"]);
+  assert.equal(selectedLearnerCount(selected), 2);
+  assert.deepEqual(toggleRowKeys("failedExams", selected, row, true), selected);
+  assert.deepEqual(toggleRowKeys("failedExams", selected, { ...row, failedExamDetails: [{trainingId: 9}] }, false), ["5-118"]);
+  assert.deepEqual(rowKeys("failedExams", { ...row, failedExamDetails: [] }), []);
+  assert.deepEqual(rowKeys("failedExams", { ...row, employeeId: undefined }), []);
+});
+
+test("individual training and legacy exam records remain independently selectable for the same learner", () => {
   for (const tab of ["learners", "incomplete", "failedExams"]) {
     const row = { trainingId: 5, employeeId: 18 };
     assert.deepEqual(toggleRowKeys(tab, ["5-18", "9-18", "5-19"], row, false), ["9-18", "5-19"]);

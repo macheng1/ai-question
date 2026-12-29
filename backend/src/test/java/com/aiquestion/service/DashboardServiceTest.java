@@ -77,24 +77,27 @@ class DashboardServiceTest {
   }
 
   @Test
-  void peopleAndTrainingDetailsShareTheExistingPushTimeFilters() {
+  void peopleAndTrainingDetailsPreserveEffectiveDateAndLegacyPushTime() {
     var repo = mock(DashboardRepository.class);
     var service = new DashboardService(repo);
     var push = Instant.parse("2026-12-10T15:59:59.999Z");
     var item = row();
     item.put("completedUnits", 0L);
     item.put("pushedAt", push.toEpochMilli());
+    item.put("effectiveDate", "2027-01-05");
     when(repo.rows(eq(1L), any())).thenReturn(List.of(item));
     for (String tab : List.of("incomplete", "logs", "learners", "people", "pendingPeople")) {
       var result = service.load(1, null, null, null, null, null, tab, "ALL", 1, 10);
       assertEquals(push.toString(), result.rows().get(0).get("pushedAt"));
+      assertEquals("2027-01-05", result.rows().get(0).get("effectiveDate"));
     }
     assertEquals(push.toString(), service.exportLogs(1, null, null, null, null, null, "ALL").get(0).get("pushedAt"));
     assertEquals(push.toString(), service.exportRoster(1, null, null, null, null, null, "ALL").get(0).get("pushedAt"));
     service.load(1, null, null, null, null, null, "trainings", "ALL", 1, 10);
-    verify(repo, times(7)).rows(eq(1L), argThat(f -> Boolean.TRUE.equals(f.get("includePushTime"))));
+    verify(repo, times(7)).rows(eq(1L), argThat(f -> Boolean.TRUE.equals(f.get("includePushTime"))
+        && Boolean.TRUE.equals(f.get("includeEffectiveDate"))));
     verify(repo, times(2)).rows(eq(1L), argThat(f -> Boolean.TRUE.equals(f.get("includeEmail"))));
-    verify(repo).rows(eq(1L), argThat(f -> !f.containsKey("includePushTime")));
+    verify(repo).rows(eq(1L), argThat(f -> !f.containsKey("includePushTime") && !f.containsKey("includeEffectiveDate")));
   }
 
   @Test
@@ -212,7 +215,7 @@ class DashboardServiceTest {
   }
 
   @Test
-  void failedExamsCountOnlyLatestGradedFailuresIndependentOfTrainingAndExpiry() {
+  void failedExamsRequireTheFinalGradedFailureEvenAfterTheDeadline() {
     var repo = mock(DashboardRepository.class);
     var service = new DashboardService(repo);
     var rows = new ArrayList<Map<String, Object>>();
@@ -221,6 +224,8 @@ class DashboardServiceTest {
       var item = row();
       item.put("trainingId", 10L + rows.size());
       item.put("assessmentId", 20L + rows.size());
+      item.put("maxAttempts", 1);
+      item.put("attemptCount", "NOT_STARTED".equals(status) ? 0 : 1);
       if (!"NOT_STARTED".equals(status)) {
         item.put("attemptId", 30L + rows.size());
         item.put("attemptStatus", status);
@@ -241,6 +246,16 @@ class DashboardServiceTest {
     var retry = rows.get(rows.size() - 1);
     retry.put("firstSubmittedAt", LocalDateTime.of(2026, 10, 1, 9, 0));
     retry.put("examEnd", LocalDateTime.of(2026, 10, 2, 9, 0));
+    retry.put("maxAttempts", 5);
+    retry.put("attemptCount", 3);
+    var log = service.load(1, null, null, null, null, null, "logs", "ALL", 1, 10);
+    assertEquals("FAILED", log.rows().get(5).get("examStatus"));
+    assertEquals(0, log.overview().failedPeople());
+    assertEquals(0, log.overview().failedExams());
+    assertEquals(result.overview().passRate(), log.overview().passRate());
+    assertEquals(result.overview().completionRate(), log.overview().completionRate());
+    assertEquals(1, log.overview().overdue());
+    retry.put("attemptCount", 5);
     retry.put("attemptId", 100L);
     for (String status : List.of("IN_PROGRESS", "PENDING_REVIEW", "SUBMITTED")) {
       retry.put("attemptStatus", status);
@@ -252,10 +267,12 @@ class DashboardServiceTest {
     }
     retry.put("passed", false);
     assertEquals(1, service.load(1, null, null, null, null, null, "trainings", "ALL", 1, 10).overview().failedExams());
+    retry.put("score", null);
+    assertEquals(0, service.load(1, null, null, null, null, null, "failedExams", "ALL", 1, 10).total());
   }
 
   @Test
-  void failedExamsShareFiltersWithExportAndPaginateAfterSelection() {
+  void failedExamsPaginateByEmployeeAndKeepAllEligibleTrainingKeysForExport() {
     var repo = mock(DashboardRepository.class);
     var service = new DashboardService(repo);
     var rows = new ArrayList<Map<String, Object>>();
@@ -265,6 +282,9 @@ class DashboardServiceTest {
       item.put("assessmentId", id);
       item.put("attemptId", id);
       item.put("attemptStatus", "SUBMITTED");
+      item.put("attemptCount", 2L);
+      item.put("maxAttempts", 2);
+      item.put("score", id <= 2 ? 100 : 40 + id);
       item.put("passed", id <= 2);
       item.put("passScore", 80);
       item.put("resultVisible", id % 2);
@@ -275,22 +295,70 @@ class DashboardServiceTest {
     var day = LocalDate.of(2026, 12, 11);
     var page = service.load(1, day, day, day, day, null, 4L, "安全", "failedExams", "ALL", 2, 10, 3L);
     var exported = service.exportFailedExams(1, day, day, day, day, null, 4L, "安全", 3L);
-    assertEquals(12, page.total());
-    assertEquals(page.total(), page.overview().failedExams());
+    assertEquals(1, page.total());
+    assertEquals(1, page.page());
+    assertEquals(12, page.overview().failedExams());
     assertEquals(1, page.overview().failedPeople());
     assertEquals(1, page.overview().completedPeople());
     assertEquals(0, page.overview().pendingPeople());
     assertEquals(12, exported.size());
-    assertEquals(exported.subList(10, 12), page.rows());
-    assertEquals(80, page.rows().get(0).get("passScore"));
-    assertEquals(List.of(true, false), page.rows().stream().map(r -> r.get("resultVisible")).toList());
-    assertEquals(List.of(false, true), page.rows().stream().map(r -> r.get("examEntryOpen")).toList());
+    var latest = page.rows().get(0);
+    assertEquals(14L, latest.get("trainingId"));
+    assertEquals(54L, latest.get("score"));
+    assertEquals(80, latest.get("passScore"));
+    assertEquals(12, ((List<?>) latest.get("failedExamDetails")).size());
+    assertEquals(List.of(true, false), exported.subList(10, 12).stream().map(r -> r.get("resultVisible")).toList());
+    assertEquals(List.of(false, true), exported.subList(10, 12).stream().map(r -> r.get("examEntryOpen")).toList());
     verify(repo, times(2)).rows(eq(1L), argThat(f -> f.get("departmentId").equals(4L)
         && f.get("employeeId").equals(3L) && f.get("category").equals("安全")
         && f.get("start").equals(day.atStartOfDay()) && f.get("inviteEnd").equals(day.plusDays(1).atStartOfDay())
         && Boolean.TRUE.equals(f.get("includeExamDetails"))));
     assertThrows(BusinessException.class, () ->
         service.load(1, null, null, null, null, null, "failedExams", "NOT_STARTED", 1, 10));
+  }
+
+  @Test
+  void failedRosterGroupsBeforePagingAndRechecksLimitsBeforeSending() {
+    var repo = mock(DashboardRepository.class);
+    var service = new DashboardService(repo);
+    var mailer = mock(com.aiquestion.integration.TrainingReminderMailer.class);
+    var roster = new RosterMailService(service, mailer);
+    var rows = new ArrayList<Map<String, Object>>();
+    for (long id = 1; id <= 12; id++) {
+      var item = row();
+      item.put("name", "同名学员");
+      item.put("employeeId", id == 12 ? 1L : id);
+      item.put("trainingId", id);
+      item.put("assessmentId", id);
+      item.put("attemptId", id);
+      item.put("attemptStatus", "SUBMITTED");
+      item.put("attemptCount", 3);
+      item.put("maxAttempts", 3);
+      item.put("score", 40 + id);
+      item.put("passed", false);
+      item.put("resultVisible", true);
+      rows.add(item);
+    }
+    when(repo.rows(eq(1L), any())).thenReturn(rows);
+    var first = service.load(1, null, null, null, null, null, "failedExams", "ALL", 1, 10);
+    var second = service.load(1, null, null, null, null, null, "failedExams", "ALL", 2, 10);
+    assertEquals(11, first.total());
+    assertEquals(11, first.overview().failedPeople());
+    assertEquals(12, first.overview().failedExams());
+    assertEquals(10, first.rows().size());
+    assertEquals(2, ((List<?>) first.rows().get(0).get("failedExamDetails")).size());
+    assertEquals(List.of(11L), second.rows().stream().map(r -> r.get("employeeId")).toList());
+    var selection = new RosterMailService.Selection(null, null, null, null, null, List.of("1-1", "12-1"), List.of("qa@example.org"));
+    assertEquals(12, roster.keys("failedExams", 1, selection).size());
+    // 选中后某场考试的上限调高，该场已可重考，整批旧选择须重新确认。
+    rows.get(0).put("maxAttempts", 4);
+    assertThrows(BusinessException.class, () -> roster.notifyLearners("failedExams", 1, selection));
+    assertThrows(BusinessException.class, () -> roster.email("failedExams", 1, selection));
+    verifyNoInteractions(mailer);
+    assertEquals(11, roster.keys("failedExams", 1, selection).size());
+    assertEquals(11, service.report(1, null, null, null, null, null, null).data().overview().failedPeople());
+    rows.get(11).put("passed", true);
+    assertEquals(10, service.report(1, null, null, null, null, null, null).data().overview().failedPeople());
   }
 
   @Test

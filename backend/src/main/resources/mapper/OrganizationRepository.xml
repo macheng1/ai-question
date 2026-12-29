@@ -13,13 +13,25 @@
     FROM organization_employee e JOIN organization_department d ON d.id=e.department_id
     WHERE e.created_by=#{ownerId} ORDER BY e.id
   </select>
-  <select id="findEmployeesWithPushTime" resultType="java.util.LinkedHashMap">
-    SELECT <include refid="employeeColumns"/>,invitations.pushedAt
+  <select id="findEmployeesWithDates" resultType="java.util.LinkedHashMap">
+    SELECT <include refid="employeeColumns"/>
+    <if test="filters.containsKey('includePushTime')">,invitations.pushedAt</if>
+    <if test="filters.containsKey('includeEffectiveDate')">
+      ,<include refid="com.aiquestion.repository.DashboardRepository.effectiveDateColumn">
+        <property name="employee" value="e.id"/>
+      </include>
+    </if>
     FROM organization_employee e JOIN organization_department d ON d.id=e.department_id
-    <include refid="com.aiquestion.repository.DashboardRepository.latestInvitationJoin">
+    <if test="filters.containsKey('includePushTime')">
+      <include refid="com.aiquestion.repository.DashboardRepository.latestInvitationJoin">
+        <property name="employee" value="e.id"/>
+      </include>
+    </if>
+    WHERE e.created_by=#{owner}
+    <include refid="com.aiquestion.repository.DashboardRepository.effectiveDateCondition">
       <property name="employee" value="e.id"/>
     </include>
-    WHERE e.created_by=#{owner} ORDER BY e.id
+    ORDER BY e.id
   </select>
   <select id="countOwnedDepartments" resultType="java.lang.Integer">
     SELECT COUNT(*) FROM organization_department WHERE id=#{departmentId} AND created_by=#{ownerId}<choose><when test="activeOnly"> AND status='ACTIVE'</when><otherwise></otherwise></choose>

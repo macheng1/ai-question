@@ -9,7 +9,7 @@ export const dashboardTabs = [
 ] as const;
 
 export const detailTitles: Record<DashboardTab, string> = {
-  trainings: "培训清单",
+  trainings: "培训数量",
   people: "应完成人员清单",
   pendingPeople: "待完成人员清单",
   learners: "学员明细",

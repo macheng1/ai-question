@@ -31,8 +31,12 @@ public class OrganizationController {
   public ApiResponse<?> employees(
       @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate inviteStart,
       @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate inviteEnd,
-      @RequestParam(defaultValue = "false") boolean includePushTime) {
-    return ApiResponse.ok(service.employees(inviteStart, inviteEnd, includePushTime));
+      @RequestParam(defaultValue = "false") boolean includePushTime,
+      @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate effectiveStart,
+      @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate effectiveEnd,
+      @RequestParam(defaultValue = "false") boolean includeEffectiveDate) {
+    return ApiResponse.ok(service.employees(inviteStart, inviteEnd, includePushTime,
+        effectiveStart, effectiveEnd, includeEffectiveDate));
   }
 
   @PostMapping("/departments")

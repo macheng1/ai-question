@@ -23,7 +23,7 @@ function taskKey(command: Command) {
     ? [command.kind, command.trainingId, [...new Set(command.reminder.employeeIds)].sort()]
     : [command.kind, command.scope, [...new Set(command.selection.records)].sort(),
        [...new Set(command.selection.recipients?.map(email => email.trim().toLowerCase()))].sort()];
-  // 仅未完成名单附件展示筛选范围内的最近推送时间。未筛日期时沿用原任务键。
+  // 兼容旧版未完成名单转发任务的去重规则。
   if (command.kind === "FORWARD" && command.scope === "incomplete") {
     const { inviteStart, inviteEnd } = command.selection;
     if (inviteStart || inviteEnd) parts.push(inviteStart || "", inviteEnd || "");

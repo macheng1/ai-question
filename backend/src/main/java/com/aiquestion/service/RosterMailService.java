@@ -69,8 +69,10 @@ public class RosterMailService {
 
   public List<TrainingReminderMailer.Failure> email(String scope, long owner, Selection selection) throws IOException {
     var rows = selectedRows(scope, owner, selection);
-    if ("failedExams".equals(scope))
-      return mailer.sendFailedExamsRoster(selection.recipients(), DashboardLogExporter.writeFailedExams(rows), rows.size());
+    if ("failedExams".equals(scope)) {
+      var roster = DashboardLogExporter.failedExamRoster(rows);
+      return mailer.sendFailedExamsRoster(selection.recipients(), roster.content(), roster.learnerCount());
+    }
     if ("incomplete".equals(scope))
       return mailer.sendIncompleteRoster(selection.recipients(), DashboardLogExporter.writeRoster(rows), rows.size());
     return mailer.sendOverdueRoster(selection.recipients(), DashboardLogExporter.writeOverdue(rows), rows.size());

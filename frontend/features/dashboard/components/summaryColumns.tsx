@@ -1,10 +1,13 @@
 import { Button, Tag } from "@douyinfe/semi-ui";
 import type { ColumnProps } from "@douyinfe/semi-ui/lib/es/table/interface";
-import { formatBeijingTime } from "@/lib/dateTime";
+import { effectiveDateHint, formatEffectiveDate } from "@/lib/dateTime";
 import type { DashboardRow, DashboardStatus } from "../types";
 import { StatHint } from "./StatHint";
 
-export const pushTimeHint = "显示 HR 最近一次成功推送该学员的时间（北京时间）。预计入职时间单独取自 HR 填写的入职日期。";
+export const effectiveDateColumn: ColumnProps<DashboardRow> = {
+  title: <span className="inline-flex items-center">预计入职时间<StatHint label="预计入职时间" text={effectiveDateHint} /></span>,
+  width: 160, dataIndex: "effectiveDate", render: formatEffectiveDate,
+};
 
 const trainingStates = {
   NOT_STARTED: "未开始",
@@ -53,8 +56,7 @@ export function peopleColumns(compact: boolean, open?: (row: DashboardRow) => vo
     { title: "手机号", width: 135, render: (_, row) => row.phone || "—" },
     { title: "部门", width: 130, render: (_, row) => row.departmentName || "—" },
     { title: "邮箱", width: 180, render: (_, row) => <span className="break-all">{row.email || "—"}</span> },
-    { title: <span className="inline-flex items-center">推送时间<StatHint label="推送时间" text={pushTimeHint} /></span>,
-      width: 180, dataIndex: "pushedAt", render: formatBeijingTime },
+    effectiveDateColumn,
   ];
   const details: ColumnProps<DashboardRow> = {
     title: "详情", width: compact ? 92 : 106, fixed: "right",

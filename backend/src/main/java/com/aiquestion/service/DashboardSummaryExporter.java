@@ -42,11 +42,11 @@ public final class DashboardSummaryExporter {
           row.get("name"), STATUS.getOrDefault(text(row.get("trainingStatus")), "—"),
           row.get("assigned"), row.get("completed"), row.get("pending")});
     }
-    String[] headers = {"姓名", "手机号", "部门", "邮箱", "推送时间", "应参与培训数", "已完成培训数",
+    String[] headers = {"姓名", "手机号", "部门", "邮箱", "预计入职时间", "应参与培训数", "已完成培训数",
         "正在进行培训数", "未开始培训数", "待完成培训数", "培训状态"};
     return DashboardLogExporter.workbook(rows, title, headers, false, row -> new Object[] {
         row.get("name"), text(row.get("phone")), text(row.get("departmentName")), text(row.get("email")),
-        DashboardLogExporter.time(row.get("pushedAt")), row.get("assigned"), row.get("completed"),
+        DashboardLogExporter.effectiveDate(row), row.get("assigned"), row.get("completed"),
         row.get("inProgress"), row.get("notStarted"), row.get("pending"), STATUS.getOrDefault(text(row.get("status")), "—")});
   }
 

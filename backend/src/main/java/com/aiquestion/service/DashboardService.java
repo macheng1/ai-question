@@ -304,8 +304,10 @@ public class DashboardService {
       filters.put("includeResultVisibility", true);
     if ("failedExams".equals(tab)) filters.put("includeExamDetails", true);
     if (people) filters.put("includeEmail", true);
-    if (people || "learners".equals(tab) || "incomplete".equals(tab) || "logs".equals(tab))
+    if (people || "learners".equals(tab) || "incomplete".equals(tab) || "logs".equals(tab)) {
       filters.put("includePushTime", true);
+      filters.put("includeEffectiveDate", true);
+    }
     var trainings = repository.trainings(owner, filters);
     var rows = new ArrayList<Map<String, Object>>();
     var byEmployee = new LinkedHashMap<Long, LearnerGroup>();
@@ -428,6 +430,8 @@ public class DashboardService {
               })
               .toList();
     }
+    // 页面按学员分页。导出和发信先保留所有符合条件的「培训-学员」记录，便于逐场校验和筛选。
+    if (paginate && "failedExams".equals(tab)) detail = failedLearners(detail);
     int total = detail.size();
     int actualPage = Math.min(page, Math.max(1, (total + pageSize - 1) / pageSize));
     int offset = (actualPage - 1) * pageSize;
@@ -471,7 +475,7 @@ public class DashboardService {
       // 查询按培训 ID 倒序。跨部门调动时展示范围内最新一场的分配快照。
       var first = rows.get(0);
       var summary = new LinkedHashMap<String, Object>();
-      for (var key : List.of("employeeId", "name", "phone", "email", "departmentName", "pushedAt"))
+      for (var key : List.of("employeeId", "name", "phone", "email", "departmentName", "pushedAt", "effectiveDate"))
         summary.put(key, first.get(key));
       summary.put("assigned", rows.size());
       summary.put("completed", completed);
@@ -524,9 +528,40 @@ public class DashboardService {
         || "SUBMITTED".equals(row.get("attemptStatus")) || "PENDING_REVIEW".equals(row.get("attemptStatus")));
   }
 
-  // 与考试状态列共用最近一次作答的判定，不按应考减通过推算。
+  // 仅限制未通过名单及其统计。还有重考次数时，学习日志仍须显示本次真实成绩。
   private static boolean failedExam(Map<String, Object> row) {
-    return "FAILED".equals(row.get("examStatus"));
+    return "FAILED".equals(row.get("examStatus")) && row.get("passed") != null && row.get("score") != null
+        && row.get("maxAttempts") instanceof Number limit && limit.intValue() > 0
+        && number(row, "attemptCount") >= limit.intValue();
+  }
+
+  private static final Comparator<Map<String, Object>> LATEST_FAILURE = Comparator
+      .comparing((Map<String, Object> row) -> date(row.get("submittedAt")), Comparator.nullsLast(Comparator.reverseOrder()))
+      .thenComparing(row -> row.get("attemptId") instanceof Number id ? id.longValue() : 0L, Comparator.reverseOrder());
+
+  // 每场培训只取最后一次作答。多场均符合条件时，列表和导出首页用最近交卷的那一场。
+  static List<Map<String, Object>> failedLearners(List<Map<String, Object>> eligibleRows) {
+    var byEmployee = new LinkedHashMap<Long, List<Map<String, Object>>>();
+    for (var row : eligibleRows) {
+      long employeeId = ((Number) row.get("employeeId")).longValue();
+      byEmployee.computeIfAbsent(employeeId, key -> new ArrayList<>()).add(row);
+    }
+    var learners = new ArrayList<Map<String, Object>>(byEmployee.size());
+    for (var exams : byEmployee.values()) {
+      exams.sort(LATEST_FAILURE);
+      var learner = new LinkedHashMap<>(exams.get(0));
+      learner.put("failedExamDetails", exams.stream().map(DashboardService::failureDetail).toList());
+      learners.add(learner);
+    }
+    return learners;
+  }
+
+  private static Map<String, Object> failureDetail(Map<String, Object> row) {
+    var detail = new LinkedHashMap<String, Object>();
+    for (var key : List.of("employeeId", "trainingId", "trainingName", "assessmentId", "examName", "attemptId",
+        "submittedAt", "attemptCount", "maxAttempts", "score", "totalScore", "passScore", "examStatus", "resultVisible"))
+      detail.put(key, row.get(key));
+    return detail;
   }
 
   static boolean passedExam(Map<String,Object> row) {

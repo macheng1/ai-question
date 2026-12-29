@@ -6,7 +6,7 @@ import {
 } from "@douyinfe/semi-icons";
 import { formatStudyDuration } from "@/lib/duration";
 import type { DashboardData } from "../types";
-import { metricCounts, type DashboardPanel } from "../navigation";
+import { detailTitles, metricCounts, type DashboardPanel } from "../navigation";
 import { StatHint } from "./StatHint";
 
 export function DashboardMetrics({ overview, personal, panel, onPanel, onCompleted, onHours }: {
@@ -24,7 +24,7 @@ export function DashboardMetrics({ overview, personal, panel, onPanel, onComplet
   const cards = [
     {
       key: "trainings",
-      label: "培训数量", icon: <IconCalendar />,
+      label: detailTitles.trainings, icon: <IconCalendar />,
       value: overview.trainingCount, unit: "场", detail: "当前筛选范围",
       tip: "每场培训计 1 场。按开始日期筛选，未设开始日期时按创建日期。",
       action: () => onPanel("trainings"),
@@ -50,9 +50,10 @@ export function DashboardMetrics({ overview, personal, panel, onPanel, onComplet
       key: "failedExams",
       label: legacyPersonal ? "考试未通过场次" : byPerson ? "考试未通过人数" : "考试未通过人次", icon: <IconClear />, accent: "#cf2529",
       value: counts.failed, unit,
-      detail: byPerson ? `未通过 ${overview.failedExams} ${rateUnit}` : "最近一次考试未通过",
-      tip: "每场考试按最后一次作答判断，已判分且未通过才计入。未考、答题中和待批阅不计入。"
-        + (byPerson ? "同一学员多场未通过只计 1 人。" : ""),
+      detail: byPerson ? "已用完考试次数仍未通过" : "最近一次考试未通过",
+      tip: byPerson
+        ? "每场培训按设置的考试次数上限（含首次）判断。次数已用完且最后一次已判分、未通过才计入。同一学员只计 1 人。"
+        : "每场考试按最后一次作答判断，已判分且未通过才计入。未考、答题中和待批阅不计入。",
       action: () => onPanel("failedExams"),
     },
     {

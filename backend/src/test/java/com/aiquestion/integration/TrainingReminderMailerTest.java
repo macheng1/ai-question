@@ -91,6 +91,7 @@ class TrainingReminderMailerTest {
     var mail = captured.getValue();
     assertArrayEquals(new String[]{"learner@example.com"}, mail.getTo());
     assertEquals("【e-learning】考试未通过提醒",mail.getSubject());
+    assertTrue(mail.getText().contains("考试次数已用完"));
     assertTrue(mail.getText().contains("培训甲（考试甲）\nhttps://example.com/training/1"));
     assertTrue(mail.getText().contains("培训乙（考试乙）\nhttps://example.com/training/2"));
     assertTrue(mail.getText().contains("培训丙（考试丙）"));
@@ -128,6 +129,8 @@ class TrainingReminderMailerTest {
     verify(sender).send(message);
     assertEquals("【e-learning】考试未通过人员清单",message.getSubject());
     var parts = (jakarta.mail.Multipart) message.getContent();
+    var body = (jakarta.mail.Multipart) parts.getBodyPart(0).getContent();
+    assertTrue(body.getBodyPart(0).getContent().toString().contains("共 1 名学员"));
     assertEquals("考试未通过人员清单.xlsx",jakarta.mail.internet.MimeUtility.decodeText(
         parts.getBodyPart(parts.getCount()-1).getFileName()));
   }

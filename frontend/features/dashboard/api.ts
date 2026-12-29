@@ -28,7 +28,8 @@ export const exportDashboardRows = (query: DashboardQuery) => {
 };
 
 export function exportSummary(query: DashboardQuery, ids: number[] = []) {
-  const filename = query.tab === "learners" ? "学习日志" : detailTitles[query.tab];
+  const filename = query.tab === "trainings" ? "培训清单"
+    : query.tab === "learners" ? "学习日志" : detailTitles[query.tab];
   return apiClient.download("/management/dashboard/summary/export", {
     method: "POST",
     params: { ...reportFilters(query), tab: query.tab, status: query.status },

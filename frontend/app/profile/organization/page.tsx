@@ -7,7 +7,7 @@ import { Button, DatePicker, Form, Input, Modal, Table, Tag, Toast } from "@douy
 import type { FormApi } from "@douyinfe/semi-ui/lib/es/form/interface";
 import { IconPlus, IconSearch } from "@douyinfe/semi-icons";
 import { StatHint } from "@/features/dashboard/components/StatHint";
-import { dateText, formatBeijingTime, pushTimeHint } from "@/lib/dateTime";
+import { dateText, effectiveDateHint, formatEffectiveDate } from "@/lib/dateTime";
 import { maintenanceApi } from "@/features/maintenance/api";
 import { EmployeeImport } from "@/features/organization/EmployeeImport";
 import { ProfileShell } from "@/components/layout/ProfileShell";
@@ -20,7 +20,7 @@ export default function OrganizationPage() {
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
   const [keyword, setKeyword] = useState("");
-  const [pushRange, setPushRange] = useState<[Date, Date]>();
+  const [effectiveRange, setEffectiveRange] = useState<[Date, Date]>();
   const [page, setPage] = useState(1);
   const [checked, setChecked] = useState<number[]>([]);
   const requestId = useRef(0);
@@ -37,9 +37,9 @@ export default function OrganizationPage() {
     setLoading(true); setError(""); setChecked([]);
     try {
       const [d, e] = await Promise.all([getDepartments(), getEmployees({
-        includePushTime: true,
-        inviteStart: pushRange && dateText(pushRange[0]),
-        inviteEnd: pushRange && dateText(pushRange[1]),
+        includeEffectiveDate: true,
+        effectiveStart: effectiveRange && dateText(effectiveRange[0]),
+        effectiveEnd: effectiveRange && dateText(effectiveRange[1]),
       })]);
       if (id !== requestId.current) return;
       setDepartments(d); setEmployees(e);
@@ -48,7 +48,7 @@ export default function OrganizationPage() {
     } finally {
       if (id === requestId.current) setLoading(false);
     }
-  }, [pushRange]);
+  }, [effectiveRange]);
   useEffect(() => { void load(); }, [load]);
   const mutate = async (action: () => Promise<unknown>) => {
     if (busy.current) return;
@@ -117,12 +117,12 @@ export default function OrganizationPage() {
           <div className="min-w-0 flex-[1_1_300px]">
             <Input prefix={<IconSearch />} showClear placeholder="搜索姓名、手机号、邮箱、工号、岗位或部门" value={keyword} onChange={value => { setKeyword(value); resetList(); }} />
           </div>
-          <div className="flex w-full flex-wrap items-center gap-2 sm:w-[370px]">
-            <span className="inline-flex items-center gap-1 text-sm">推送时间<StatHint label="推送时间" text={pushTimeHint} /></span>
-            <DatePicker aria-label="推送时间" type="dateRange" format="yyyy-MM-dd" showClear
-              style={{ flex: "1 1 250px", minWidth: 0 }} value={pushRange} disabled={saving || deleting}
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-[400px]">
+            <span className="inline-flex items-center gap-1 text-sm">预计入职时间<StatHint label="预计入职时间" text={effectiveDateHint} /></span>
+            <DatePicker aria-label="预计入职时间" type="dateRange" format="yyyy-MM-dd" showClear
+              style={{ flex: "1 1 250px", minWidth: 0 }} value={effectiveRange} disabled={saving || deleting}
               onChange={value => {
-                setPushRange(Array.isArray(value) && value[0] instanceof Date && value[1] instanceof Date
+                setEffectiveRange(Array.isArray(value) && value[0] instanceof Date && value[1] instanceof Date
                   ? [value[0], value[1]] : undefined);
                 resetList();
               }} />
@@ -130,7 +130,7 @@ export default function OrganizationPage() {
         </div>
         <div className="mt-4 overflow-x-auto"><Table<Employee> rowKey="id" loading={loading}
           dataSource={visible.slice((currentPage - 1) * pageSize, currentPage * pageSize)}
-          empty={keyword || pushRange ? "没有匹配的学员" : "暂无学员"}
+          empty={keyword || effectiveRange ? "没有匹配的学员" : "暂无学员"}
           pagination={{ currentPage, pageSize, total: visible.length, onPageChange: setPage }}
           scroll={{ x: 1800 }} rowSelection={{
           selectedRowKeys: checked,
@@ -141,7 +141,7 @@ export default function OrganizationPage() {
           },
         }} columns={[
           { title: "姓名", dataIndex: "name", width: 100 }, { title: "学员类型", width: 100, render: (_, e) => <Tag color={e.learnerType === "EXTERNAL" ? "orange" : "blue"}>{e.learnerType === "EXTERNAL" ? "外部" : "内部"}</Tag> }, { title: "性别", width: 80, render: (_, e) => e.gender === "MALE" ? "男" : e.gender === "FEMALE" ? "女" : "—" }, { title: "工号", dataIndex: "employeeNo", width: 130, render: value => value || "—" }, { title: "手机号", dataIndex: "phone", width: 135 }, { title: "邮箱", dataIndex: "email", width: 220, render: value => <span className="break-all">{value || "—"}</span> },
-          { title: "推送时间", dataIndex: "pushedAt", width: 190, render: value => formatBeijingTime(value) },
+          { title: "预计入职时间", dataIndex: "effectiveDate", width: 160, render: formatEffectiveDate },
           { title: "部门", dataIndex: "departmentName", width: 120 }, { title: "岗位", dataIndex: "jobTitle", width: 100 },
           { title: "状态", width: 80, render: (_, e) => <Tag color={e.status === "ACTIVE" ? "green" : "grey"}>{e.status === "ACTIVE" ? "在用" : "停用"}</Tag> },
           { title: "备注", dataIndex: "remark", width: 180, render: value => <Typography.Text ellipsis={{ showTooltip: true }} style={{ maxWidth: 150 }}>{value || "—"}</Typography.Text> },

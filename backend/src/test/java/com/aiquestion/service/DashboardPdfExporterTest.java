@@ -26,6 +26,8 @@ class DashboardPdfExporterTest {
     try (var pdf = Loader.loadPDF(bytes)) {
       var top = firstPage(pdf);
       assertTrue(top.contains("考试未通过人数6人"));
+      assertTrue(top.contains("达到考试次数上限") && top.contains("最后一次考试已判分且未通过"));
+      assertTrue(top.contains("同一学员只计一次"));
       assertTrue(top.contains("应完成人数50人"));
       assertTrue(top.contains("已完成全部培训39人"));
       assertTrue(top.contains("待完成人数11人"));
@@ -54,6 +56,7 @@ class DashboardPdfExporterTest {
       assertTrue(text.contains("待完成课程数"));
       assertTrue(text.contains("170 场"));
       assertTrue(firstPage(pdf).contains("考试未通过场次7场"));
+      assertTrue(firstPage(pdf).contains("达到考试次数上限"));
       assertFalse(text.contains("逾期需跟进"));
       assertTrue(text.contains("25小时1分30秒"));
       assertTrue(text.contains("培训85"));
