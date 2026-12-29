@@ -1,7 +1,30 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { dashboardTabs, activePanel, tabForView, panelTarget, metricCounts, viewForScope } from "../features/dashboard/navigation.ts";
+import { dashboardTabs, activePanel, tabForView, panelTarget, metricCounts, viewForScope, learnerDetail } from "../features/dashboard/navigation.ts";
 import { rosterScope, pendingStatusFilter, rowKeys, selectedLearnerCount, selectedSummaryIds, toggleKeys, toggleRowKeys } from "../features/dashboard/roster.ts";
+
+test("completion rate opens completed assignments in its own view, retaining the applied filters", () => {
+  const filters = { effectiveStart: "2026-12-01", effectiveEnd: "2026-12-31", start: "2026-11-01",
+    end: "2026-12-29", trainingId: 22, departmentId: 7, employeeId: 18, category: "入职" };
+  const list = Object.freeze({ ...filters, tab: "people", status: "IN_PROGRESS", page: 3, pageSize: 20 });
+  const card = learnerDetail(list, { kind: "completionRate" });
+  assert.deepEqual(card.query, { ...filters, tab: "learners", status: "COMPLETED", page: 1, pageSize: 20 });
+  assert.equal(card.target.kind, "completionRate");
+  const chart = learnerDetail(list, { kind: "learners", status: "COMPLETED" });
+  assert.deepEqual(chart.query, card.query);
+  assert.equal(chart.target.kind, "learners");
+});
+
+test("training, department and learner dialogs keep their own scope and status", () => {
+  const list = { tab: "pendingPeople", page: 2, pageSize: 10, status: "NOT_STARTED", departmentId: 7 };
+  const base = { ...list, tab: "learners", page: 1, status: "ALL" };
+  assert.deepEqual(learnerDetail(list, { kind: "learners", trainingId: 22, status: "PENDING" }).query,
+    { ...base, trainingId: 22, status: "PENDING" });
+  assert.deepEqual(learnerDetail(list, { kind: "learners", departmentId: 8, status: "ALL" }).query,
+    { ...base, departmentId: 8 });
+  assert.deepEqual(learnerDetail(list, { kind: "learnerLog", employeeId: 18, name: "甲" }).query,
+    { ...base, employeeId: 18 });
+});
 
 test("four panels retain independent queries, including hours and logs", () => {
   assert.deepEqual(dashboardTabs.map(tab => tab.key), ["overview", "logs"]);

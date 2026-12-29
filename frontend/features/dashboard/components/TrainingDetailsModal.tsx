@@ -3,15 +3,16 @@
 import { useEffect, useState } from "react";
 import { Banner, Button, Modal, Skeleton } from "@douyinfe/semi-ui";
 import { getDashboard } from "../api";
+import type { DetailTarget } from "../navigation";
 import { reportFilters } from "../report";
 import type { DashboardData, DashboardQuery } from "../types";
 import { DashboardDetails } from "./DashboardDetails";
 
 /** 沿用点击入口的筛选条件，弹窗内独立分页。 */
-export function TrainingDetailsModal({ initialQuery, title, learnerLog, onClose }: {
+export function TrainingDetailsModal({ initialQuery, title, mode, onClose }: {
   initialQuery: DashboardQuery;
   title: string;
-  learnerLog?: boolean;
+  mode: DetailTarget["kind"];
   onClose: () => void;
 }) {
   const [query, setQuery] = useState(initialQuery);
@@ -19,6 +20,7 @@ export function TrainingDetailsModal({ initialQuery, title, learnerLog, onClose 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
+  const unit = query.employeeId == null ? "人次" : "场";
 
   useEffect(() => {
     let active = true;
@@ -52,15 +54,23 @@ export function TrainingDetailsModal({ initialQuery, title, learnerLog, onClose 
           <Button onClick={() => setRetry((value) => value + 1)}>重试</Button>
         </div>
       ) : data ? (
-        <DashboardDetails
-          key={JSON.stringify([query.tab, query.status, reportFilters(query)])}
-          inModal
-          data={data}
-          query={query}
-          loading={loading}
-          learnerLog={learnerLog}
-          onChange={(value) => setQuery((previous) => ({ ...previous, ...value }))}
-        />
+        <div className="min-w-0 space-y-4">
+          {mode === "completionRate" && (
+            <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm text-slate-600">
+              <span>应完成：{data.overview.assigned} {unit}</span>
+              <span>已完成：{data.overview.completed} {unit}</span>
+              <span>完成率：{data.overview.completionRate == null ? "—" : `${data.overview.completionRate}%`}</span>
+            </div>
+          )}
+          <DashboardDetails
+            key={JSON.stringify([query.tab, query.status, reportFilters(query)])}
+            modalMode={mode}
+            data={data}
+            query={query}
+            loading={loading}
+            onChange={(value) => setQuery((previous) => ({ ...previous, ...value }))}
+          />
+        </div>
       ) : <Skeleton active loading placeholder={<Skeleton.Paragraph rows={6} />} />}
     </Modal>
   );

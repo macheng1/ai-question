@@ -29,7 +29,7 @@ import type {
 import { trainingCategories } from "@/features/trainings/api";
 import { StudyHoursChart } from "./StudyHoursChart";
 import { DashboardCharts } from "./DashboardCharts";
-import { activePanel, dashboardTabs, panelTarget, tabForView, viewForScope, type DashboardView } from "../navigation";
+import { activePanel, dashboardTabs, learnerDetail, panelTarget, tabForView, viewForScope, type DashboardView } from "../navigation";
 import { reportFilters } from "../report";
 import { DashboardDetails } from "./DashboardDetails";
 import { TrainingDetailsModal } from "./TrainingDetailsModal";
@@ -75,8 +75,7 @@ export function Dashboard() {
   const learnerKey = JSON.stringify([filterKey, learnerPage, learnerPageSize, refresh]);
   const learnerData = learnerResult?.key === learnerKey ? learnerResult.data : undefined;
   const learnerError = learnerResult?.key === learnerKey ? learnerResult.error : undefined;
-  const [detailQuery, setDetailQuery] = useState<DashboardQuery>();
-  const [detailLearner, setDetailLearner] = useState<string>();
+  const [detail, setDetail] = useState<ReturnType<typeof learnerDetail>>();
   const [exporting, setExporting] = useState(false);
   const exportPending = useRef(false);
   async function downloadReport() {
@@ -155,10 +154,6 @@ export function Dashboard() {
   }, [filters, view, learnerKey, learnerPage, learnerPageSize]);
 
   const change = (value: Partial<DashboardQuery>) => {
-    if (value.tab === "learners") {
-      setDetailQuery({ ...query, ...value, tab: "learners", page: 1 });
-      return;
-    }
     setListQuery((previous) => ({ ...previous, ...value }));
   };
   const selectView = (next: DashboardView) => {
@@ -184,19 +179,14 @@ export function Dashboard() {
     });
   };
   const training = (id: number, status: DashboardStatus = "ALL") => {
-    setDetailQuery({ ...query, trainingId: id, tab: "learners", status, page: 1 });
+    setDetail(learnerDetail(query, { kind: "learners", trainingId: id, status }));
   };
   const learnerLogs = (row: DashboardRow) => {
     if (row.employeeId == null) return;
-    setDetailLearner(row.name);
-    setDetailQuery({ ...query, employeeId: row.employeeId, tab: "learners", status: "ALL", page: 1 });
+    setDetail(learnerDetail(query, { kind: "learnerLog", employeeId: row.employeeId, name: row.name }));
   };
   const status = (value: DashboardStatus) =>
-    change({
-      tab: "learners",
-      status: value,
-      page: 1,
-    });
+    setDetail(learnerDetail(query, { kind: "learners", status: value }));
   const overview = summary?.overview;
   const learnerChart = learnerError ? (
     <Banner type="danger" description={learnerError} closeIcon={null}>
@@ -410,7 +400,7 @@ export function Dashboard() {
               if (target === "learners") status("ALL");
               else selectView(target);
             }}
-            onCompleted={() => status("COMPLETED")}
+            onCompleted={() => setDetail(learnerDetail(query, { kind: "completionRate" }))}
             onHours={toggleHours} />
           {view === "hours" && data && (
             <div className="grid items-start gap-4 xl:grid-cols-2">
@@ -427,20 +417,20 @@ export function Dashboard() {
           )}
           {!data && !error && skeleton}
           <DashboardCharts data={summary} onStatus={status}
-            onDepartment={departmentId => change({ departmentId, tab: "learners", status: "ALL", page: 1 })} />
+            onDepartment={departmentId => setDetail(learnerDetail(query, { kind: "learners", departmentId, status: "ALL" }))} />
         </>
       ) : data && view === "logs" ? (
         <DashboardDetails key={rosterKey + refresh} data={data} query={query} loading={loading}
           onChange={change} onTraining={training} />
       ) : !error && (loading ? skeleton : <Empty description="暂无数据" />)}
-      {detailQuery && (
+      {detail && (
         <TrainingDetailsModal
-          initialQuery={detailQuery}
-          learnerLog={Boolean(detailLearner)}
-          title={detailLearner ? `学习日志 · ${detailLearner}` : detailQuery.trainingId
-            ? `培训明细 · ${options.trainings.find((item) => item.id === detailQuery.trainingId)?.name || "学员完成情况"}`
+          initialQuery={detail.query}
+          mode={detail.target.kind}
+          title={detail.target.kind === "learnerLog" ? `学习日志 · ${detail.target.name}` : detail.query.trainingId
+            ? `培训明细 · ${options.trainings.find((item) => item.id === detail.query.trainingId)?.name || "学员完成情况"}`
             : "学员完成情况"}
-          onClose={() => { setDetailQuery(undefined); setDetailLearner(undefined); }}
+          onClose={() => setDetail(undefined)}
         />
       )}
     </div>

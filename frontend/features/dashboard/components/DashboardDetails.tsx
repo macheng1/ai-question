@@ -31,7 +31,7 @@ import type {
   FailedExamDetail,
 } from "../types";
 import { StatHint } from "./StatHint";
-import { detailTitles } from "../navigation";
+import { detailTitles, type DetailTarget } from "../navigation";
 import { trainingColumns, peopleColumns, effectiveDateColumn } from "./summaryColumns";
 import { ExamHistoryModal } from "./ExamHistoryModal";
 const labels: Record<string, string> = {
@@ -99,8 +99,7 @@ export function DashboardDetails({
   onChange,
   onTraining,
   onLearner,
-  inModal = false,
-  learnerLog = false,
+  modalMode,
 }: {
   data: DashboardData;
   query: DashboardQuery;
@@ -108,9 +107,10 @@ export function DashboardDetails({
   onChange: (change: Partial<DashboardQuery>) => void;
   onTraining?: (id: number, status?: DashboardStatus) => void;
   onLearner?: (row: DashboardRow) => void;
-  inModal?: boolean;
-  learnerLog?: boolean;
+  modalMode?: DetailTarget["kind"];
 }) {
+  const learnerLog = modalMode === "learnerLog";
+  const simplified = learnerLog || modalMode === "learners";
   const compact = useCompactViewport();
   const [exporting, setExporting] = useState(false);
   const scope = rosterScope(query);
@@ -370,8 +370,8 @@ export function DashboardDetails({
       <Modal title="需核对的学员" visible={notifyFailures.length > 0} onCancel={() => setNotifyFailures([])} footer={<Button onClick={() => setNotifyFailures([])}>关闭</Button>}>
         <div className="max-h-96 overflow-auto"><table className="w-full text-left text-sm"><thead><tr><th>学员</th><th>原因</th></tr></thead><tbody>{notifyFailures.map(item => <tr key={item.employeeId}><td className="py-2 pr-3">{item.name}</td><td>{item.reason}</td></tr>)}</tbody></table></div>
       </Modal>
-      <div className={inModal ? "flex justify-end px-4 py-2" : "flex flex-wrap items-center justify-between gap-3 p-4"}>
-        {!inModal && <div>
+      <div className={simplified ? "flex justify-end px-4 py-2" : "flex flex-wrap items-center justify-between gap-3 p-4"}>
+        {!simplified && <div>
           <span className="inline-flex items-center gap-1">
             <strong>{detailTitles[query.tab]}</strong>
             {summary && <Tag color="blue" className="ml-1">{data.total} {quantity}</Tag>}
@@ -398,7 +398,6 @@ export function DashboardDetails({
                 : "按最近一次考试记录统计，仅包含已判分且未通过的记录。通知学员时自动跳过未公布的成绩。"
               : people ? "每位学员一行，点击学习日志查看培训记录"
               : query.tab === "trainings" ? "点击人数查看对应学员"
-              : learnerLog ? "包含尚未开始的培训"
               : query.tab === "learners" && query.trainingId != null
               ? "当前培训的学员学习及考试完成情况"
               : query.tab === "learnerHours" ? "每位学员一行，合计多场培训的有效学时"
@@ -426,7 +425,7 @@ export function DashboardDetails({
             <Button icon={<IconDownload />} loading={exporting} disabled={loading || selecting || notifying || exporting || data.total === 0}
               onClick={handleExport}>{summary && selected.length ? "导出已选 Excel" : "导出 Excel"}</Button>
           )}
-          {!inModal && people && (
+          {(people || modalMode === "completionRate") && (
             <Select
               disabled={loading || notifying || selecting}
               aria-label="明细状态"
@@ -482,7 +481,7 @@ export function DashboardDetails({
           onPageSizeChange: (pageSize) => onChange({ page: 1, pageSize }),
         }}
       />
-      {!inModal && !scope && !summary && query.tab !== "logs" && (
+      {!simplified && !scope && !summary && query.tab !== "logs" && (
         <div className="border-t border-solid border-slate-100 px-4 py-3 text-xs leading-6 text-slate-500">
           <p className="m-0">
             <span className="font-medium text-slate-600">完成口径：</span>

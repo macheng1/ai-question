@@ -1,7 +1,25 @@
-import type { DashboardData, DashboardTab } from "./types";
+import type { DashboardData, DashboardQuery, DashboardStatus, DashboardTab } from "./types";
 
 export type DashboardPanel = "trainings" | "people" | "pendingPeople" | "failedExams";
 export type DashboardView = "overview" | "logs" | "hours" | "incomplete" | DashboardPanel;
+
+export type DetailTarget =
+  | { kind: "completionRate" }
+  | { kind: "learnerLog"; employeeId: number; name: string }
+  | { kind: "learners"; status: DashboardStatus; trainingId?: number; departmentId?: number };
+
+// 完成率卡片和图表都能打开已完成明细，只有卡片需要完整的汇总和状态筛选。
+export function learnerDetail(query: DashboardQuery, target: DetailTarget) {
+  const initial: DashboardQuery = { ...query, tab: "learners", status: "ALL", page: 1 };
+  if (target.kind === "completionRate") initial.status = "COMPLETED";
+  else if (target.kind === "learnerLog") initial.employeeId = target.employeeId;
+  else {
+    initial.status = target.status;
+    if (target.trainingId != null) initial.trainingId = target.trainingId;
+    if (target.departmentId != null) initial.departmentId = target.departmentId;
+  }
+  return { query: initial, target };
+}
 
 export const dashboardTabs = [
   { key: "overview", label: "数据总览" },
