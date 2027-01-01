@@ -45,7 +45,8 @@ class DashboardEffectiveDateTest {
     db.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_UPPER=FALSE;TIME ZONE=Asia/Shanghai");
     var config = new Configuration(new Environment("test", new JdbcTransactionFactory(), db));
     config.setCallSettersOnNulls(true);
-    for (String file : List.of("DashboardRepository.xml", "DashboardExamHistoryRepository.xml", "OrganizationRepository.xml")) {
+    for (String file : List.of("DashboardRepository.xml", "DashboardExamHistoryRepository.xml", "OrganizationRepository.xml",
+        "LearnerRecordRepository.xml", "TrainingLogRepository.xml")) {
       try (var stream = getClass().getResourceAsStream("/mapper/" + file)) {
         new XMLMapperBuilder(stream, config, file, config.getSqlFragments()).parse();
       }
@@ -64,11 +65,13 @@ class DashboardEffectiveDateTest {
           CREATE TABLE organization_department(id BIGINT, name VARCHAR);
           CREATE TABLE organization_employee(id BIGINT,created_by BIGINT,department_id BIGINT,name VARCHAR,phone VARCHAR,
             email VARCHAR,employee_no VARCHAR,data_source VARCHAR,learner_type VARCHAR,gender VARCHAR,remark VARCHAR,
-            job_title VARCHAR,status VARCHAR);
+            job_title VARCHAR,status VARCHAR,manual_effective_date DATE);
           INSERT INTO organization_department VALUES (1,'研发'),(2,'行政');
           INSERT INTO organization_employee(id,created_by,department_id,name) VALUES
             (21,7,1,'A'),(22,7,2,'B'),(23,7,1,'C'),(24,7,1,'D'),(25,8,1,'其他企业');
           CREATE TABLE training_video_exemption(video_id BIGINT,employee_id BIGINT);
+          CREATE TABLE training_recovery_credit(training_id BIGINT,employee_id BIGINT,session_id BIGINT,
+            old_video_id BIGINT,studied_seconds DOUBLE,UNIQUE(training_id,employee_id,session_id,old_video_id));
           CREATE TABLE training_video(id BIGINT,training_id BIGINT);
           CREATE TABLE training_material(id BIGINT,training_id BIGINT);
           CREATE TABLE training_material_page(material_id BIGINT);
@@ -111,6 +114,41 @@ class DashboardEffectiveDateTest {
     return dashboard.rows(7, filters).stream().map(row -> (Long) row.get("employeeId")).toList();
   }
 
+  @Test void recoveredHoursAreScopedToTrainingEmployeeAndSessionAcrossReports() throws Exception {
+    try (var sql = session.getConnection().createStatement()) {
+      sql.execute("""
+          ALTER TABLE training ADD (description VARCHAR,category VARCHAR,requirement_type VARCHAR,survey_enabled BOOLEAN);
+          ALTER TABLE training_audience ADD assigned_at TIMESTAMP;
+          ALTER TABLE candidate_learning_session ADD (candidate_name VARCHAR,phone VARCHAR);
+          CREATE TABLE training_survey_response(training_id BIGINT,employee_id BIGINT);
+          INSERT INTO candidate_learning_session(id,employee_id,task_id) VALUES (101,21,11),(102,22,11);
+          INSERT INTO training_video VALUES (90,1),(91,1);
+          INSERT INTO training_video_exemption VALUES (90,21);
+          INSERT INTO candidate_video_progress VALUES (101,90,FALSE,3,3,NULL),(101,91,TRUE,7,7,NULL);
+          INSERT INTO training_material VALUES (92,1);
+          INSERT INTO training_material_page VALUES (92);
+          INSERT INTO candidate_material_progress VALUES (101,92,TRUE,5,NULL);
+          INSERT INTO training_recovery_credit VALUES
+            (1,21,101,71,12.5),(1,21,101,72,8),(1,21,101,73,NULL),
+            (2,21,101,74,100),(1,22,101,75,100),(1,21,102,76,100);
+          """);
+    }
+    var rows = dashboard.rows(7, Map.of("trainingId", 1L, "employeeId", 21L));
+    assertEquals(1, rows.size());
+    var row = rows.get(0);
+    assertEquals(35.5d, ((Number) row.get("studiedSeconds")).doubleValue());
+    assertEquals(1, ((Number) row.get("missingDuration")).intValue());
+    assertEquals(2, ((Number) row.get("totalUnits")).intValue());
+    assertEquals(2, ((Number) row.get("completedUnits")).intValue());
+    var learner = session.getMapper(LearnerRecordRepository.class);
+    assertEquals(35.5d, ((Number) learner.findAssignedTrainings(21L, 7L).get(0).get("studiedSeconds")).doubleValue());
+    assertEquals(0d, ((Number) learner.findAssignedTrainings(22L, 7L).get(0).get("studiedSeconds")).doubleValue());
+    var logs = session.getMapper(TrainingLogRepository.class).findLearningSessions(1L);
+    assertEquals(2, logs.size());
+    assertNull(logs.get(0).get("recoveredSeconds"));
+    assertEquals(20.5d, ((Number) logs.get(1).get("recoveredSeconds")).doubleValue());
+  }
+
   @Test void employeeDirectoryAndDashboardShowTheSameLatestNonemptyDate() throws Exception {
     var service = new OrganizationService(session.getMapper(OrganizationRepository.class),
         mock(RequiredTrainingAssignmentService.class));
@@ -148,6 +186,58 @@ class DashboardEffectiveDateTest {
     assertNull(rows.get(1).get("effectiveDate"));
     assertEquals("2026-12-20", rows.get(2).get("effectiveDate"));
     assertEquals("2026-12-19", rows.get(3).get("effectiveDate"));
+  }
+
+  @Test void manualDatesFillGapsInBothDirectoriesWithoutCreatingPushesOrLeakingAcrossOwners() throws Exception {
+    try (var sql = session.getConnection().createStatement()) {
+      sql.execute("""
+          -- 21 已有 HR 日期，23 只有空日期，24 未推送，25 属于另一企业。
+          UPDATE organization_employee SET manual_effective_date='2026-12-23' WHERE id IN (21,23,24,25);
+          INSERT INTO training_audience VALUES (1,25,'其他企业','5',1,'研发');
+          INSERT INTO pre_onboarding_batch_item VALUES
+            (11,5,23,'CREATED','2026-12-28'),(12,4,23,'FAILED','2026-12-29');
+          """);
+    }
+    var date = LocalDate.of(2026, 12, 23);
+    var range = Map.<String, Object>of("effectiveStart", date, "effectiveEnd", date,
+        "includeEffectiveDate", true, "includePushTime", true);
+    var directory = session.getMapper(OrganizationRepository.class);
+    var people = directory.findEmployeesWithDates(7L, range);
+    var rows = dashboard.rows(7, range);
+    assertEquals(List.of(23L, 24L), people.stream().map(r -> r.get("id")).toList());
+    assertEquals(List.of(23L, 24L), rows.stream().map(r -> r.get("employeeId")).toList());
+    assertEquals(List.of(2L), dashboard.trainings(7, range).stream().map(r -> r.get("id")).toList());
+    for (var result : List.of(people, rows)) {
+      assertEquals(date.toString(), result.get(0).get("effectiveDate"));
+      assertEquals(date.toString(), result.get(1).get("effectiveDate"));
+      assertNotNull(result.get(0).get("pushedAt"));
+      assertNull(result.get(1).get("pushedAt"));
+    }
+    assertEquals(List.of(23L), employees(Map.of("effectiveStart", date, "effectiveEnd", date,
+        "inviteStart", LocalDate.of(1970, 1, 13).atStartOfDay(), "includePushTime", true)));
+    assertEquals(List.of(21L), employees(Map.of("effectiveStart", DAY, "effectiveEnd", DAY)));
+    assertEquals(0, history.count(7, Map.of("employeeId", 21L, "effectiveStart", date)));
+  }
+
+  @Test void laterSuccessfulHrDateReplacesManualDateInFiltersAndDisplay() throws Exception {
+    var directory = session.getMapper(OrganizationRepository.class);
+    var range = Map.<String, Object>of("effectiveStart", DAY, "effectiveEnd", DAY, "includeEffectiveDate", true);
+    try (var sql = session.getConnection().createStatement()) {
+      sql.execute("UPDATE organization_employee SET manual_effective_date='2026-12-20' WHERE id=24");
+      assertEquals(List.of(24L, 21L), employees(range));
+      assertEquals(2, directory.findEmployeesWithDates(7L, range).size());
+      sql.execute("""
+          INSERT INTO pre_onboarding_batch_item VALUES
+            (11,3,24,'UNCHANGED','2026-12-22'),(12,4,24,'UPDATED',NULL);
+          """);
+    }
+    session.clearCache();
+    assertEquals(List.of(21L), employees(range));
+    assertEquals(1, directory.findEmployeesWithDates(7L, range).size());
+    var after = Map.<String, Object>of("effectiveStart", DAY.plusDays(2), "includeEffectiveDate", true);
+    assertEquals(List.of(24L), employees(after));
+    assertEquals("2026-12-22", dashboard.rows(7, after).get(0).get("effectiveDate"));
+    assertEquals("2026-12-22", directory.findEmployeesWithDates(7L, after).get(0).get("effectiveDate"));
   }
 
   @Test void sameDayFilterMatchesAcrossRostersLearningLogsAndWorkbook() throws Exception {

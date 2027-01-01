@@ -116,7 +116,8 @@ public class TrainingLogService {
                 parts.add(item);
             }
             s.put("materials", parts);
-            s.put("studiedSeconds", parts.stream().filter(p -> p.get("studiedSeconds") instanceof Number).mapToDouble(p -> ((Number) p.get("studiedSeconds")).doubleValue()).sum());
+            double recovered = s.get("recoveredSeconds") instanceof Number seconds ? seconds.doubleValue() : 0d;
+            s.put("studiedSeconds", recovered + parts.stream().filter(p -> p.get("studiedSeconds") instanceof Number).mapToDouble(p -> ((Number) p.get("studiedSeconds")).doubleValue()).sum());
             var requiredParts = parts.stream().filter(p -> !Boolean.TRUE.equals(p.get("optional"))).toList();
             long completedParts = requiredParts.stream().filter(p -> Boolean.TRUE.equals(p.get("completed")) || "1".equals(String.valueOf(p.get("completed")))).count();
             s.put("completed", "COMPLETED".equals(LearnerTaskStatus.learning(true, requiredParts.size(), (int) completedParts, s.get("completedAt") != null)));

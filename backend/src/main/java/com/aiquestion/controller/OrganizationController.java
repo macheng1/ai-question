@@ -5,6 +5,7 @@ import com.aiquestion.service.OrganizationService;
 import com.aiquestion.service.EmployeeWorkbookService;
 import java.io.IOException;
 import java.time.LocalDate;
+import java.util.List;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.multipart.MultipartFile;
@@ -68,6 +69,12 @@ public class OrganizationController {
     return save(null, r);
   }
 
+  @PutMapping("/employees/department")
+  public ApiResponse<OrganizationService.DepartmentTransferResult> transferEmployees(
+      @RequestBody DepartmentTransfer request) {
+    return ApiResponse.ok(service.transferEmployees(request.employeeIds(), request.departmentId()));
+  }
+
   @PutMapping("/employees/{id}")
   public ApiResponse<?> updateEmployee(@PathVariable Long id, @RequestBody Employee r) {
     return save(id, r);
@@ -87,6 +94,8 @@ public class OrganizationController {
   }
 
   public record Department(String name, String status) {}
+
+  public record DepartmentTransfer(List<Long> employeeIds, Long departmentId) {}
 
   public record Employee(
       String name, String phone, String email, String jobTitle, Long departmentId, String status,

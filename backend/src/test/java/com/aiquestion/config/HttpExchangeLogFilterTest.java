@@ -8,6 +8,12 @@ import java.nio.charset.StandardCharsets;
 import static org.junit.jupiter.api.Assertions.*;
 
 class HttpExchangeLogFilterTest {
+ @Test void dateBackfillPreviewDoesNotArchiveTheSubmittedRoster() {
+  var filter=new HttpExchangeLogFilter(new BackendLogService(20,30));
+  String base="/api/management/maintenance/effective-dates/";
+  assertTrue(filter.shouldNotFilter(new MockHttpServletRequest("POST",base+"preview")));
+  assertFalse(filter.shouldNotFilter(new MockHttpServletRequest("POST",base+"execute")));
+ }
  @Test void recordsJsonWithoutChangingResponseAndRedactsSecrets() throws Exception {
   var logs=new BackendLogService(20,30);
   var filter=new HttpExchangeLogFilter(logs);

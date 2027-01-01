@@ -12,7 +12,8 @@
   (SELECT COUNT(*) FROM candidate_video_progress p JOIN training_video v ON v.id=p.video_id WHERE p.session_id=s.id AND v.training_id=t.id AND p.completed=1 AND NOT EXISTS (SELECT 1 FROM training_video_exemption ex WHERE ex.video_id=v.id AND ex.employee_id=#{employeeId}))
     +(SELECT COUNT(*) FROM candidate_material_progress p JOIN training_material m ON m.id=p.material_id WHERE p.session_id=s.id AND m.training_id=t.id AND p.completed=1) completedUnits,
   COALESCE((SELECT SUM(p.studied_seconds) FROM candidate_video_progress p JOIN training_video v ON v.id=p.video_id WHERE v.training_id=t.id AND p.session_id=s.id),0)
-    +COALESCE((SELECT SUM(p.studied_seconds) FROM candidate_material_progress p JOIN training_material m ON m.id=p.material_id WHERE m.training_id=t.id AND p.session_id=s.id),0) studiedSeconds,
+    +COALESCE((SELECT SUM(p.studied_seconds) FROM candidate_material_progress p JOIN training_material m ON m.id=p.material_id WHERE m.training_id=t.id AND p.session_id=s.id),0)
+    +COALESCE((SELECT SUM(c.studied_seconds) FROM training_recovery_credit c WHERE c.training_id=t.id AND c.employee_id=ta.employee_id AND c.session_id=s.id),0) studiedSeconds,
   (SELECT MAX(UNIX_TIMESTAMP(p.completed_at)*1000) FROM candidate_video_progress p JOIN training_video v ON v.id=p.video_id WHERE v.training_id=t.id AND p.session_id=s.id AND NOT EXISTS (SELECT 1 FROM training_video_exemption ex WHERE ex.video_id=v.id AND ex.employee_id=#{employeeId})) videoCompletedAt,
   (SELECT MAX(UNIX_TIMESTAMP(p.completed_at)*1000) FROM candidate_material_progress p JOIN training_material m ON m.id=p.material_id WHERE m.training_id=t.id AND p.session_id=s.id) readingCompletedAt,
   a.name examName,a.start_at examStartAt,a.end_at examEndAt,a.status examLifecycle,

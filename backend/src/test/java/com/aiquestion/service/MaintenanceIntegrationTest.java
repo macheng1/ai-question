@@ -47,6 +47,13 @@ class MaintenanceIntegrationTest {
   long account() { var suffix=UUID.randomUUID().toString().substring(0,12); return insert("INSERT INTO app_user(name,phone,password_hash,created_at,updated_at) VALUES(?,?,'KEEP_HASH',NOW(),NOW())","maintenance-"+suffix,suffix); }
   long insert(String sql,Object... args) { var key=new GeneratedKeyHolder(); db.update(c->{var p=c.prepareStatement(sql,java.sql.Statement.RETURN_GENERATED_KEYS);for(int i=0;i<args.length;i++)p.setObject(i+1,args[i]);return p;},key);return key.getKey().longValue(); }
   int count(String table,long id) { return db.queryForObject("SELECT COUNT(*) FROM "+table+" WHERE id=?",Integer.class,id); }
+  void credit(long learner,long session,long oldVideo,Double seconds) {
+    db.update("INSERT INTO training_recovery_credit(training_id,employee_id,session_id,old_video_id,current_video_id,studied_seconds,operation_id) VALUES(?,?,?,?,?,?,?)",
+        training,learner,session,oldVideo,90L,seconds,UUID.randomUUID().toString());
+  }
+  int credits(long session) {
+    return db.queryForObject("SELECT COUNT(*) FROM training_recovery_credit WHERE session_id=?",Integer.class,session);
+  }
   MaintenanceService.Selection trainings(long... ids) { return new MaintenanceService.Selection("TRAININGS",Arrays.stream(ids).boxed().toList(),null); }
 
   @Test void cleansSelectedRetakesAcrossStatusesAfterTheFirstKnownPass() {
@@ -115,11 +122,13 @@ class MaintenanceIntegrationTest {
     long v=insert("INSERT INTO training_video(training_id,title,storage_path,content_type) VALUES(?,'视频','eds:training-videos/test.mp4','video/mp4')",training);
     long s=insert("INSERT INTO candidate_learning_session(task_id,employee_id,candidate_name,phone,token) VALUES(?,?,'学员',?,?)",exam,employee,phone,UUID.randomUUID().toString());
     db.update("INSERT INTO candidate_video_progress(session_id,video_id) VALUES(?,?)",s,v);
+    credit(employee,s,71L,12.5);
     db.update("INSERT INTO training_survey_response(training_id,user_id,employee_id,answers_json) VALUES(?,?,?,'[]')",training,owner,employee);
     var p=service.preview(owner,trainings(training));
     assertEquals(1,count("training",training));
     assertEquals("SUCCEEDED",service.execute(owner,p.id(),"确认清理").status());
     assertEquals(0,count("training",training)); assertEquals(0,count("candidate_learning_session",s));
+    assertEquals(0,credits(s));
     assertEquals(1,count("test_paper",paper)); assertEquals(1,count("training",foreign));
     assertEquals("KEEP_HASH",db.queryForObject("SELECT password_hash FROM app_user WHERE id=?",String.class,owner));
     assertEquals("SUCCEEDED",service.execute(owner,p.id(),"确认清理").status());
@@ -194,6 +203,8 @@ class MaintenanceIntegrationTest {
     long peer=insert("INSERT INTO organization_employee(created_by,department_id,name,phone) VALUES(?,?,'保留学员',?)",owner,dept,"peer-"+owner);
     long selectedSession=insert("INSERT INTO candidate_learning_session(training_id,employee_id,candidate_name,phone,token) VALUES(?,?,'学员',?,?)",training,employee,phone,UUID.randomUUID().toString());
     long peerSession=insert("INSERT INTO candidate_learning_session(training_id,employee_id,candidate_name,phone,token) VALUES(?,?,'保留学员',?,?)",training,peer,"peer-"+owner,UUID.randomUUID().toString());
+    credit(employee,selectedSession,71L,12.5);
+    credit(peer,peerSession,71L,8.0);
     db.update("INSERT INTO training_audience(training_id,employee_id,candidate_name,phone,department_id,department_name) VALUES(?,?,'学员',?,?,'质量部')",training,employee,phone,dept);
     db.update("INSERT INTO learner_paper_binding(owner_id,employee_id,paper_id,training_ids) VALUES(?,?,?,?)",owner,employee,paper,"["+training+"]");
     var selection=new MaintenanceService.Selection("EMPLOYEES",List.of(),dept,List.of(employee),"RECORDS_ONLY");
@@ -202,6 +213,8 @@ class MaintenanceIntegrationTest {
     service.execute(owner,p.id(),"确认清理");
     assertEquals(0,count("candidate_learning_session",selectedSession));
     assertEquals(1,count("candidate_learning_session",peerSession));
+    assertEquals(0,credits(selectedSession));
+    assertEquals(1,credits(peerSession));
     assertEquals(1,count("organization_employee",employee));
     assertEquals(1,count("training",training));
     assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM training_audience WHERE training_id=? AND employee_id=?",Integer.class,training,employee));
@@ -221,6 +234,35 @@ class MaintenanceIntegrationTest {
     assertEquals(1,count("organization_employee",foreign));
     assertEquals(1,count("organization_department",dept));
   }
+  @Test void employeeArchiveRestoresCreditsOnlyForSelectedLearnersWithOriginalAmounts() {
+    long peer=insert("INSERT INTO organization_employee(created_by,department_id,name,phone) VALUES(?,?,'同事',?)",owner,dept,"peer-"+owner);
+    String sessionSql="INSERT INTO candidate_learning_session(task_id,employee_id,candidate_name,phone,token) VALUES(?,?,'学员',?,?)";
+    long first=insert(sessionSql,exam,employee,phone,UUID.randomUUID().toString());
+    long second=insert(sessionSql,exam,peer,"peer-"+owner,UUID.randomUUID().toString());
+    credit(employee,first,71L,12.5);
+    credit(employee,first,72L,null);
+    credit(peer,second,71L,8.0);
+    var selection=new MaintenanceService.Selection("EMPLOYEES",List.of(),null,List.of(employee,peer),"WITH_EMPLOYEES");
+    var preview=service.preview(owner,selection);
+    assertTrue(preview.items().contains(new MaintenanceService.Item(MaintenanceTable.TRAINING_RECOVERY_CREDIT.label,3)));
+    service.execute(owner,preview.id(),"确认清理");
+    assertEquals(0,credits(first));
+    assertEquals(0,credits(second));
+    db.update("UPDATE training SET assessment_id=NULL WHERE id=?",training);
+    assertThrows(BusinessException.class,()->restores.restore(owner,preview.id(),List.of(employee)));
+    assertEquals(0,count("organization_employee",employee));
+    assertEquals(0,count("candidate_learning_session",first));
+    assertEquals(0,credits(first));
+    db.update("UPDATE training SET assessment_id=? WHERE id=?",exam,training);
+    restores.restore(owner,preview.id(),List.of(employee));
+    assertEquals(Arrays.asList(12.5,null),db.queryForList(
+        "SELECT studied_seconds FROM training_recovery_credit WHERE session_id=? ORDER BY old_video_id",Double.class,first));
+    assertEquals(0,credits(second));
+    restores.restore(owner,preview.id(),List.of(employee,peer));
+    assertEquals(2,credits(first));
+    assertEquals(1,credits(second));
+  }
+
   @Test void employeeArchiveKeepsRestorableRowsOnceForAWholeBatch() throws Exception {
     long peer=insert("INSERT INTO organization_employee(created_by,department_id,name,phone) VALUES(?,?,'第二人',?)",owner,dept,"archive-"+owner);
     long participant=insert("INSERT INTO assessment_participant(task_id,employee_id,candidate_name) VALUES(?,?,'考生')",exam,employee);

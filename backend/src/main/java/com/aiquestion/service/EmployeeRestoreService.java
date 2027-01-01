@@ -22,7 +22,7 @@ public class EmployeeRestoreService {
   private static final List<String> TABLES = List.of(
       "organization_employee","organization_external_identity","training_scope_target","assessment_scope_target",
       "training_audience","assessment_roster","learner_paper_binding","candidate_learning_session",
-      "candidate_video_progress","candidate_material_progress","training_video_exemption","assessment_participant",
+      "candidate_video_progress","candidate_material_progress","training_recovery_credit","training_video_exemption","assessment_participant",
       "assessment_attempt","assessment_attempt_question","assessment_answer","assessment_candidate_guard",
       "learning_clock","training_survey_response","training_reminder_delivery");
   private final EmployeeRestoreRepository repo;
@@ -112,7 +112,10 @@ public class EmployeeRestoreService {
               row.put("video_key", null);
               row.put("video_carry_seconds", 0);
             }
-            repo.insertRow(table,row);
+            if (table.equals("training_recovery_credit")) {
+              if (!sessions.contains(number(row,"session_id")) || repo.restoreCredit(owner,row)!=1)
+                throw invalid("历史学时关联的培训或学习会话已变化，本次恢复已回滚");
+            } else repo.insertRow(table,row);
           }
         }
         String label=MaintenanceTable.valueOf(table.toUpperCase(Locale.ROOT)).label;

@@ -9,6 +9,10 @@ export const getEmployees = (params?: { includeEffectiveDate: boolean; effective
   apiClient.get<Employee[]>("/management/employees", params);
 export const saveDepartment = (id: number | undefined, data: SaveDepartment) => id ? apiClient.put<Department>(`/management/departments/${id}`, data) : apiClient.post<Department>("/management/departments", data);
 export const saveEmployee = (id: number | undefined, data: SaveEmployee) => id ? apiClient.put<Employee>(`/management/employees/${id}`, data) : apiClient.post<Employee>("/management/employees", data);
+export const moveEmployees = (employeeIds: number[], departmentId: number) =>
+  apiClient.put<{ changedCount: number; unchangedCount: number }>(
+    "/management/employees/department", { employeeIds, departmentId }, { timeout: 90000 },
+  );
 
 export const downloadEmployeeTemplate = () =>
   apiClient.download("/management/employees/import/template", { filename: "学员导入模板.xlsx" });

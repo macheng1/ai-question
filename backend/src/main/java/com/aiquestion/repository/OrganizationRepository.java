@@ -29,6 +29,13 @@ public interface OrganizationRepository {
       @Param("departmentId") Long departmentId,
       @Param("ownerId") Long ownerId);
   List<Map<String, Object>> findEmployeeDepartment(@Param("employeeId") Long employeeId, @Param("ownerId") Long ownerId);
+  record EmployeeDepartment(long id, long departmentId, String status) {}
+  List<EmployeeDepartment> lockEmployeeDepartments(
+      @Param("ownerId") long ownerId, @Param("employeeIds") List<Long> employeeIds);
+  int updateEmployeeDepartments(
+      @Param("ownerId") long ownerId,
+      @Param("employeeIds") List<Long> employeeIds,
+      @Param("departmentId") long departmentId);
   List<Integer> countOwnedEmployees(@Param("employeeId") Long employeeId, @Param("ownerId") Long ownerId);
   List<Integer> countPhoneConflicts(@Param("phone") String phone, @Param("excludedEmployeeId") Long excludedEmployeeId);
   int insertEmployee(

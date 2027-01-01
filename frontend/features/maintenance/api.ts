@@ -29,8 +29,53 @@ export type HrCallbackFailure = {
 };
 export type HrCallbackFailurePage = { records: HrCallbackFailure[]; total: number; page: number; pageSize: number };
 export type RestoreBatch = { id: string; deletedAt: string; employees: Target[]; restored: number[] };
+export type RecoveryRow = {
+  employeeId: number; name: string; status: "READY" | "SKIP" | "REVIEW"; detail: string;
+  confirmedAt: number | null; submittedAt: number | null;
+  currentSeconds: number; historicalSeconds: number | null; estimatedSeconds: number | null;
+};
+export type RecoveryDuration = { oldVideoId: number; seconds: number; source: string };
+export type RecoveryRequest = { reason: string; duration?: RecoveryDuration };
+export type RecoveryTotals = {
+  historicalCount: number; historicalSeconds: number;
+  estimatedCount: number; estimatedSeconds: number; statusOnlyCount: number;
+};
+export type RecoveryPreview = {
+  id: string | null; expiresAt: number; trainingName: string; fingerprint: string;
+  durationCandidateCount: number; suggestedDurationSeconds: number | null;
+  duration: RecoveryDuration | null; totals: RecoveryTotals;
+  oldVideoId: number; currentVideoId: number; deletedAt: number; source: string;
+  recoverable: number; skipped: number; review: number; rows: RecoveryRow[];
+};
+export type RecoveryChange = { trainingId: number; previousVersion: number };
+export type RecoveryResult = {
+  previousVersion: number;
+  restored: number; withHours: number; oldVideoId: number; currentVideoId: number;
+  totals?: RecoveryTotals; duration?: RecoveryDuration | null;
+};
+export type EffectiveDateInput = { name: string; phone: string; effectiveDate: string };
+export type EffectiveDateRow = {
+  employeeId: number | null; name: string; phoneTail: string; departmentName: string | null;
+  effectiveDate: string; currentDate: string | null;
+  status: "READY" | "EXISTS" | "MISMATCH" | "MISSING" | "DUPLICATE";
+};
+export type EffectiveDatePreview = {
+  id: string | null; expiresAt: number; rows: EffectiveDateRow[]; ready: number; skipped: number;
+};
+export type EffectiveDateResult = { updated: number; skipped: number };
 const base = "/management/maintenance";
+const recoveryPath = (training: number) => `${base}/trainings/${training}/learning-recovery`;
 export const maintenanceApi = {
+  previewEffectiveDates: (entries: EffectiveDateInput[]) =>
+    apiClient.post<EffectiveDatePreview>(`${base}/effective-dates/preview`, { entries }),
+  executeEffectiveDates: (id: string) =>
+    apiClient.post<EffectiveDateResult>(`${base}/effective-dates/execute`, { id }),
+  estimateRecovery: (training: number, input: RecoveryRequest) =>
+    apiClient.post<RecoveryPreview>(`${recoveryPath(training)}/estimate`, input, { timeout: 90000 }),
+  previewRecovery: (training: number, input: RecoveryRequest, fingerprint: string) =>
+    apiClient.post<RecoveryPreview>(`${recoveryPath(training)}/preview`, { ...input, fingerprint }, { timeout: 90000 }),
+  executeRecovery: (training: number, id: string) =>
+    apiClient.post<RecoveryResult>(`${recoveryPath(training)}/execute`, { id }, { timeout: 90000 }),
   employeeArchives: (page: number) => apiClient.get<{ batches: RestoreBatch[]; hasMore: boolean }>(`${base}/employee-restores`, { page }),
   restoreEmployees: (id: string, employeeIds: number[]) => apiClient.post<boolean>(`${base}/employee-restores/${encodeURIComponent(id)}`, { employeeIds }, { timeout: 90000 }),
   retakes: (afterId: number) => apiClient.get<Retake[]>(`${base}/retakes?afterId=${afterId}`),

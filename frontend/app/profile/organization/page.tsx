@@ -9,6 +9,7 @@ import { IconPlus, IconSearch } from "@douyinfe/semi-icons";
 import { StatHint } from "@/features/dashboard/components/StatHint";
 import { dateText, effectiveDateHint, formatEffectiveDate } from "@/lib/dateTime";
 import { maintenanceApi } from "@/features/maintenance/api";
+import { BatchDepartmentMove } from "@/features/organization/BatchDepartmentMove";
 import { EmployeeImport } from "@/features/organization/EmployeeImport";
 import { ProfileShell } from "@/components/layout/ProfileShell";
 import { getDepartments, getEmployees, saveDepartment, saveEmployee, type Department, type Employee, type SaveDepartment, type SaveEmployee } from "@/features/organization/api";
@@ -99,6 +100,8 @@ export default function OrganizationPage() {
   };
   const activeDepartments = departments.filter(d => d.status === "ACTIVE");
   const currentDepartment = departments.find(d => d.id === selected);
+  const checkedIds = new Set(checked);
+  const checkedEmployees = visible.filter(e => checkedIds.has(e.id));
   return <ProfileShell>
     <Typography.Title heading={1} className="!m-0 !text-[28px] !font-semibold !text-[#183f35]">学员管理</Typography.Title>
     <p className="mt-2 mb-6 text-sm text-slate-500">维护部门和学员名册，用于按部门或人员安排考试。调部门或停用学员会保留历史考试名单。</p>
@@ -111,7 +114,18 @@ export default function OrganizationPage() {
         {departments.map(d => <div key={d.id} className="mt-3 border-t border-slate-100 pt-3"><Button block theme={selected === d.id ? "light" : "borderless"} style={{ height: "auto", minHeight: 44, padding: "10px 8px", textAlign: "left", justifyContent: "flex-start" }} onClick={() => { setSelected(d.id); resetList(); }}><span className="whitespace-normal break-words text-left leading-6">{d.name}（{d.employeeCount}）{d.status === "INACTIVE" ? " · 已停用" : ""}</span></Button><div className="flex justify-end"><Button size="small" theme="borderless" disabled={saving} onClick={() => setDepartmentEdit(d)}>重命名</Button><Button size="small" theme="borderless" disabled={saving} onClick={() => toggleDepartment(d)}>{d.status === "ACTIVE" ? "停用" : "恢复"}</Button></div></div>)}
       </div></Card>
       <Layout.Content className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><Typography.Title heading={2} className="break-all !text-base !font-semibold">{currentDepartment?.name || "全部学员"}</Typography.Title><div className="flex gap-2"><EmployeeImport onImported={load} /><Button type="danger" disabled={saving || loading || !checked.length} onClick={() => openDelete(visible.filter(e => checked.includes(e.id)))}>批量删除{checked.length > 0 && `（${checked.length}）`}</Button><Button theme="solid" type="primary" icon={<IconPlus />} disabled={saving || loading || !activeDepartments.length} onClick={() => setEmployeeEdit("new")}>新增学员</Button></div></div>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <Typography.Title heading={2} className="break-all !text-base !font-semibold">{currentDepartment?.name || "全部学员"}</Typography.Title>
+          <div className="flex flex-wrap gap-2">
+            <EmployeeImport onImported={load} />
+            <BatchDepartmentMove selected={checkedEmployees} departments={activeDepartments}
+              disabled={saving || loading || deleting} onMoved={load} />
+            <Button type="danger" disabled={saving || loading || !checkedEmployees.length} onClick={() => openDelete(checkedEmployees)}>
+              批量删除{checkedEmployees.length > 0 && `（${checkedEmployees.length}）`}
+            </Button>
+            <Button theme="solid" type="primary" icon={<IconPlus />} disabled={saving || loading || !activeDepartments.length} onClick={() => setEmployeeEdit("new")}>新增学员</Button>
+          </div>
+        </div>
         {!activeDepartments.length && !loading && <p className="mb-3 text-sm text-slate-500">手动新增学员前请先新增或恢复部门。通过 Excel 导入时可直接填写新部门名称。</p>}
         <div className="flex flex-wrap items-center gap-3">
           <div className="min-w-0 flex-[1_1_300px]">

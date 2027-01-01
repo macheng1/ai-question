@@ -16,5 +16,6 @@ public interface EmployeeRestoreRepository {
   Long userScopedTraining(@Param("owner") long owner, @Param("id") long id);
   Long userScopedExam(@Param("owner") long owner, @Param("id") long id);
   int insertRow(@Param("table") String table, @Param("row") Map<String,Object> row);
+  int restoreCredit(@Param("owner") long owner, @Param("row") Map<String,Object> row);
   int receipt(@Param("operation") String operation, @Param("employee") long employee);
 }

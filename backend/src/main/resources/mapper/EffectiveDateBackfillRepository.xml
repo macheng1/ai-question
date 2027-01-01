@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.aiquestion.repository.EffectiveDateBackfillRepository">
+  <sql id="roster">
+    SELECT e.id, e.name, e.phone, e.department_id, d.name AS departmentName,
+      <include refid="com.aiquestion.repository.DashboardRepository.effectiveDateColumn">
+        <property name="employee" value="e.id"/>
+      </include>
+    FROM organization_employee e
+    JOIN organization_department d ON d.id=e.department_id AND d.created_by=e.created_by
+    WHERE e.created_by=#{owner}
+  </sql>
+  <select id="matches" resultType="com.aiquestion.repository.EffectiveDateBackfillRepository$Employee">
+    <include refid="roster"/> AND e.phone IN
+    <foreach collection="phones" item="p" open="(" separator="," close=")">#{p}</foreach>
+    ORDER BY e.id
+  </select>
+  <select id="lockEmployees" resultType="com.aiquestion.repository.EffectiveDateBackfillRepository$Employee">
+    <include refid="roster"/> AND e.id IN
+    <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    ORDER BY e.id FOR UPDATE
+  </select>
+  <insert id="insert">
+    INSERT INTO employee_effective_date_backfill (id, owner_id, plan_json, skipped_count, expires_at)
+    VALUES (#{id}, #{owner}, #{plan}, #{skipped}, #{expires})
+  </insert>
+  <select id="lockOperation" resultType="com.aiquestion.repository.EffectiveDateBackfillRepository$Operation">
+    SELECT plan_json, skipped_count, expires_at, applied_at IS NOT NULL AS applied
+    FROM employee_effective_date_backfill WHERE id=#{id} AND owner_id=#{owner} FOR UPDATE
+  </select>
+  <update id="updateDates">
+    UPDATE organization_employee
+    SET manual_effective_date = CASE id
+      <foreach collection="changes" item="c">WHEN #{c.employeeId} THEN CAST(#{c.effectiveDate} AS DATE)</foreach>
+      ELSE manual_effective_date END
+    WHERE created_by=#{owner} AND manual_effective_date IS NULL AND id IN
+    <foreach collection="changes" item="c" open="(" separator="," close=")">#{c.employeeId}</foreach>
+      AND NOT EXISTS (SELECT 1
+        <include refid="com.aiquestion.repository.DashboardRepository.successfulPushes"/>
+        AND bi.employee_id=organization_employee.id AND bi.effective_date IS NOT NULL)
+  </update>
+  <update id="complete">
+    UPDATE employee_effective_date_backfill SET applied_at=CURRENT_TIMESTAMP(3)
+    WHERE owner_id=#{owner} AND id=#{id} AND applied_at IS NULL
+  </update>
+</mapper>

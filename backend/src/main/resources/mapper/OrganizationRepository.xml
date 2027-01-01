@@ -51,6 +51,18 @@
   <select id="findEmployeeDepartment" resultType="java.util.LinkedHashMap">
     SELECT department_id,status FROM organization_employee WHERE id=#{employeeId} AND created_by=#{ownerId}
   </select>
+  <sql id="selectedEmployees">
+    WHERE created_by=#{ownerId} AND id IN
+    <foreach collection="employeeIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+  </sql>
+  <select id="lockEmployeeDepartments" resultType="com.aiquestion.repository.OrganizationRepository$EmployeeDepartment">
+    SELECT id,department_id departmentId,status FROM organization_employee
+    <include refid="selectedEmployees"/> ORDER BY id FOR UPDATE
+  </select>
+  <update id="updateEmployeeDepartments">
+    UPDATE organization_employee SET department_id=#{departmentId}
+    <include refid="selectedEmployees"/>
+  </update>
   <select id="countOwnedEmployees" resultType="java.lang.Integer">
     SELECT COUNT(*) FROM organization_employee WHERE id=#{employeeId} AND created_by=#{ownerId}
   </select>

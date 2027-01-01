@@ -23,13 +23,18 @@
     WHERE b.enterprise_id=#{owner} AND b.status IN ('COMPLETED', 'PARTIAL')
       AND bi.result IN ('CREATED', 'UPDATED', 'UNCHANGED')
   </sql>
-  <!-- 学员管理和概览共用同一日期。先从成功记录中取最新的非空值，避免改期前的记录仍然命中。 -->
+  <!-- 学员管理与概览共用。仅在没有成功推送的有效日期时使用已核实的补录值。 -->
   <sql id="latestEffectiveDate">
-    SELECT bi.effective_date
-    <include refid="com.aiquestion.repository.DashboardRepository.successfulPushes"/>
-      AND bi.employee_id=${employee} AND bi.effective_date IS NOT NULL
-    ORDER BY b.created_at DESC, b.id DESC, bi.id DESC
-    LIMIT 1
+    COALESCE((
+      SELECT bi.effective_date
+      <include refid="com.aiquestion.repository.DashboardRepository.successfulPushes"/>
+        AND bi.employee_id=${employee} AND bi.effective_date IS NOT NULL
+      ORDER BY b.created_at DESC, b.id DESC, bi.id DESC
+      LIMIT 1
+    ), (
+      SELECT ed.manual_effective_date FROM organization_employee ed
+      WHERE ed.id=${employee} AND ed.created_by=#{owner}
+    ))
   </sql>
   <sql id="effectiveDateColumn">
     CAST((<include refid="com.aiquestion.repository.DashboardRepository.latestEffectiveDate"/>) AS CHAR(10)) AS effectiveDate
@@ -101,8 +106,8 @@ SELECT t.id trainingId,t.name trainingName,t.assessment_id assessmentId,t.end_at
  s.id sessionId,s.started_at startedAt,s.completed_at confirmedAt,
  COALESCE(tv.cnt,0)-(SELECT COUNT(*) FROM training_video_exemption ex JOIN training_video v ON v.id=ex.video_id WHERE ex.employee_id=ta.employee_id AND v.training_id=t.id)+COALESCE(tm.cnt,0) totalUnits,
  COALESCE(vp.completedCnt,0)+COALESCE(mp.completedCnt,0) completedUnits,
- COALESCE(vp.studiedSeconds,0)+COALESCE(mp.studiedSeconds,0) studiedSeconds,
- COALESCE(vp.missingDuration,0) missingDuration,
+ COALESCE(vp.studiedSeconds,0)+COALESCE(mp.studiedSeconds,0)+COALESCE(rc.studiedSeconds,0) studiedSeconds,
+ COALESCE(vp.missingDuration,0)+COALESCE(rc.missingDuration,0) missingDuration,
  vp.videoCompletedAt,
  mp.readingCompletedAt,
  a.end_at examEnd,a.name examName,
@@ -173,6 +178,15 @@ LEFT JOIN (
   <include refid="baseConditions"/>
   GROUP BY p.session_id,m.training_id
 ) mp ON mp.session_id=s.id AND mp.training_id=t.id
+<!-- 历史学时按会话独立汇总，避免与当前视频、材料的多条明细相乘。 -->
+LEFT JOIN (
+  SELECT c.training_id,c.employee_id,c.session_id,SUM(c.studied_seconds) studiedSeconds,
+    SUM(CASE WHEN c.studied_seconds IS NULL THEN 1 ELSE 0 END) missingDuration
+  FROM training_recovery_credit c JOIN training t ON t.id=c.training_id
+  <include refid="baseConditions"/>
+  <if test="filters.containsKey('employeeId')">AND c.employee_id=#{filters.employeeId}</if>
+  GROUP BY c.training_id,c.employee_id,c.session_id
+) rc ON rc.training_id=t.id AND rc.employee_id=ta.employee_id AND rc.session_id=s.id
 LEFT JOIN assessment_attempt aa ON aa.id=(SELECT MAX(x.id) FROM assessment_attempt x JOIN assessment_participant p ON p.id=x.participant_id WHERE p.task_id=a.id AND p.employee_id=ta.employee_id)
     <include refid="baseConditions"/>
     <if test="filters.containsKey('departmentId')">AND ta.department_id=#{filters.departmentId}</if>

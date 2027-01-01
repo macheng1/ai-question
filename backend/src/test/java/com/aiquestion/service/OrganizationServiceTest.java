@@ -64,6 +64,86 @@ class OrganizationServiceTest {
     verify(repository).updateEmployee(1L, "Alice", "13912345678", "new@example.com", null, "ACTIVE", "EXTERNAL", "FEMALE", "A001", "备注", 2L, 1L);
   }
 
+  @Test void transferOnlyMovesChangedEmployeesAndAssignsActiveLearners() {
+    var repository = employeeDatabase();
+    var assignments = mock(RequiredTrainingAssignmentService.class);
+    var selected = List.of(4L, 3L, 2L);
+    when(repository.lockEmployeeDepartments(1L, selected)).thenReturn(List.of(
+        new OrganizationRepository.EmployeeDepartment(2L, 8L, "ACTIVE"),
+        new OrganizationRepository.EmployeeDepartment(3L, 9L, "ACTIVE"),
+        new OrganizationRepository.EmployeeDepartment(4L, 7L, "INACTIVE")));
+    when(repository.updateEmployeeDepartments(1L, List.of(2L, 4L), 9L)).thenReturn(2);
+
+    var result = new OrganizationService(repository, assignments).transferEmployees(selected, 9L);
+    assertEquals(new OrganizationService.DepartmentTransferResult(2, 1), result);
+    var order = inOrder(assignments, repository);
+    order.verify(assignments).lockAllocationOwner(1L);
+    order.verify(repository).lockDepartmentStatus(9L, 1L);
+    order.verify(repository).lockEmployeeDepartments(1L, selected);
+    order.verify(repository).updateEmployeeDepartments(1L, List.of(2L, 4L), 9L);
+    order.verify(assignments).assignEmployee(2L, 1L);
+    verifyNoMoreInteractions(assignments, repository);
+  }
+
+  @Test void transferToCurrentDepartmentDoesNotReassignOrWrite() {
+    var repository = employeeDatabase();
+    var assignments = mock(RequiredTrainingAssignmentService.class);
+    var selected = java.util.stream.LongStream.rangeClosed(1, 100).boxed().toList();
+    when(repository.lockEmployeeDepartments(1L, selected)).thenReturn(selected.stream()
+        .map(id -> new OrganizationRepository.EmployeeDepartment(id, 9L, "ACTIVE")).toList());
+    var result = new OrganizationService(repository, assignments).transferEmployees(selected, 9L);
+    assertEquals(new OrganizationService.DepartmentTransferResult(0, 100), result);
+    verify(repository, never()).updateEmployeeDepartments(anyLong(), anyList(), anyLong());
+    verify(assignments, never()).assignEmployee(anyLong(), anyLong());
+  }
+
+  @Test void invalidBatchIsRejectedBeforeTakingLocks() {
+    var repository = mock(OrganizationRepository.class);
+    var assignments = mock(RequiredTrainingAssignmentService.class);
+    var service = new OrganizationService(repository, assignments);
+    assertThrows(BusinessException.class, () -> service.transferEmployees(null, 1L));
+    for (var ids : List.of(List.<Long>of(), List.of(-1L), List.of(0L), List.of(2L, 2L),
+        java.util.Arrays.asList(1L, null), java.util.stream.LongStream.rangeClosed(1, 101).boxed().toList()))
+      assertThrows(BusinessException.class, () -> service.transferEmployees(ids, 1L));
+    for (Long target : new Long[]{null, 0L, -1L})
+      assertThrows(BusinessException.class, () -> service.transferEmployees(List.of(2L), target));
+    verifyNoInteractions(repository, assignments);
+  }
+
+  @Test void transferRejectsUnownedOrInactiveDepartmentBeforeLoadingLearners() {
+    var repository = employeeDatabase();
+    var assignments = mock(RequiredTrainingAssignmentService.class);
+    var service = new OrganizationService(repository, assignments);
+    when(repository.lockDepartmentStatus(5L, 1L)).thenReturn(List.of("INACTIVE")).thenReturn(List.of());
+    assertThrows(BusinessException.class, () -> service.transferEmployees(List.of(2L), 5L));
+    assertThrows(BusinessException.class, () -> service.transferEmployees(List.of(2L), 5L));
+    verify(repository, never()).lockEmployeeDepartments(anyLong(), anyList());
+    verify(repository, never()).updateEmployeeDepartments(anyLong(), anyList(), anyLong());
+    verify(assignments, never()).assignEmployee(anyLong(), anyLong());
+  }
+
+  @Test void missingOrForeignLearnerRejectsWholeBatchBeforeWriting() {
+    var repository = employeeDatabase();
+    var assignments = mock(RequiredTrainingAssignmentService.class);
+    var service = new OrganizationService(repository, assignments);
+    when(repository.lockEmployeeDepartments(1L, List.of(2L, 3L))).thenReturn(List.of(
+        new OrganizationRepository.EmployeeDepartment(2L, 8L, "ACTIVE")));
+    assertThrows(BusinessException.class, () -> service.transferEmployees(List.of(2L, 3L), 9L));
+    verify(repository, never()).updateEmployeeDepartments(anyLong(), anyList(), anyLong());
+    verify(assignments, never()).assignEmployee(anyLong(), anyLong());
+  }
+
+  @Test void incompleteUpdateStopsAllAssignments() {
+    var repository = employeeDatabase();
+    var assignments = mock(RequiredTrainingAssignmentService.class);
+    var service = new OrganizationService(repository, assignments);
+    when(repository.lockEmployeeDepartments(1L, List.of(2L))).thenReturn(List.of(
+        new OrganizationRepository.EmployeeDepartment(2L, 8L, "ACTIVE")));
+    when(repository.updateEmployeeDepartments(1L, List.of(2L), 9L)).thenReturn(0);
+    assertThrows(BusinessException.class, () -> service.transferEmployees(List.of(2L), 9L));
+    verify(assignments, never()).assignEmployee(anyLong(), anyLong());
+  }
+
   @Test void invalidEmailRejectedBeforeDatabaseAccess() {
     var repository = mock(OrganizationRepository.class);
     var service = new OrganizationService(repository, mock(RequiredTrainingAssignmentService.class));

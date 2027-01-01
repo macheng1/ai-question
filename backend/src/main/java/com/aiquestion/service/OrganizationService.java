@@ -116,6 +116,40 @@ public class OrganizationService {
         return employees().stream().filter(r -> ((Number) r.get("id")).longValue() == saved).findFirst().orElseThrow();
     }
 
+    public record DepartmentTransferResult(int changedCount, int unchangedCount) {}
+
+    @Transactional
+    public DepartmentTransferResult transferEmployees(List<Long> employeeIds, Long departmentId) {
+        if (employeeIds == null || employeeIds.isEmpty() || employeeIds.size() > 100)
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "每次请选择 1 至 100 名学员");
+        if (employeeIds.stream().anyMatch(id -> id == null || id <= 0)
+                || new HashSet<>(employeeIds).size() != employeeIds.size())
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "学员编号无效或重复，请重新选择");
+        if (departmentId == null || departmentId <= 0)
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "请选择目标部门");
+
+        long owner = ManagementAccess.userId();
+        assignments.lockAllocationOwner(owner);
+        var department = persistence.lockDepartmentStatus(departmentId, owner);
+        if (department.isEmpty() || !"ACTIVE".equals(department.get(0)))
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "目标部门不存在或已停用，请重新选择");
+        var employees = persistence.lockEmployeeDepartments(owner, employeeIds);
+        if (employees.size() != employeeIds.size())
+            throw new BusinessException(ErrorCode.NOT_FOUND, "部分学员不存在或不可用，请刷新后重新选择");
+
+        var changed = employees.stream().filter(e -> e.departmentId() != departmentId).toList();
+        if (!changed.isEmpty()) {
+            var ids = changed.stream().map(OrganizationRepository.EmployeeDepartment::id).toList();
+            if (persistence.updateEmployeeDepartments(owner, ids, departmentId) != ids.size())
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "学员名单已变更，请刷新后重试");
+            // 仅补分配调入学员符合条件的培训，保留原培训和考试名单中的部门快照。
+            for (var employee : changed) {
+                if ("ACTIVE".equals(employee.status())) assignments.assignEmployee(employee.id(), owner);
+            }
+        }
+        return new DepartmentTransferResult(changed.size(), employees.size() - changed.size());
+    }
+
     long persistEmployee(Long id, String name, String phone, String email, String jobTitle, Long departmentId, String status, String learnerType, String gender, String employeeNo, String remark) {
         validateStatus(status);
         CandidateLearningService.validate(name, phone);

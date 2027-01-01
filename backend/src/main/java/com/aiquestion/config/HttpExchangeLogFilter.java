@@ -25,7 +25,9 @@ public class HttpExchangeLogFilter extends OncePerRequestFilter {
  private final BackendLogService logs;
  public HttpExchangeLogFilter(BackendLogService logs) { this.logs=logs; }
  @Override protected boolean shouldNotFilter(HttpServletRequest r) {
-  return r.getRequestURI().contains("/management/maintenance/logs");
+  // A roster can include people who do not belong to the enterprise. Do not archive either body.
+  return r.getRequestURI().contains("/management/maintenance/logs")
+      || r.getRequestURI().endsWith("/management/maintenance/effective-dates/preview");
  }
  @Override protected void doFilterInternal(HttpServletRequest request,HttpServletResponse response,FilterChain chain) throws IOException,ServletException {
   boolean capture=textual(request.getContentType());

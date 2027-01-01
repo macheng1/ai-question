@@ -79,7 +79,7 @@ public class MaintenanceService {
       MaintenanceTable.ASSESSMENT_ATTEMPT, MaintenanceTable.ASSESSMENT_ANSWER,
       MaintenanceTable.ASSESSMENT_ATTEMPT_QUESTION, MaintenanceTable.TRAINING_SURVEY_RESPONSE,
       MaintenanceTable.TRAINING_REMINDER_DELIVERY, MaintenanceTable.ASSESSMENT_CANDIDATE_GUARD,
-      MaintenanceTable.LEARNING_CLOCK, MaintenanceTable.TRAINING_VIDEO_EXEMPTION);
+      MaintenanceTable.LEARNING_CLOCK, MaintenanceTable.TRAINING_VIDEO_EXEMPTION, MaintenanceTable.TRAINING_RECOVERY_CREDIT);
   private final MaintenanceRepository repo;
   private final TrainingAudienceService audience;
   private final ObjectMapper json;
@@ -89,6 +89,7 @@ public class MaintenanceService {
       MaintenanceTable.ASSESSMENT_ANSWER, MaintenanceTable.ASSESSMENT_ATTEMPT_QUESTION,
       MaintenanceTable.ASSESSMENT_ATTEMPT, MaintenanceTable.ASSESSMENT_PARTICIPANT,
       MaintenanceTable.CANDIDATE_VIDEO_PROGRESS, MaintenanceTable.CANDIDATE_MATERIAL_PROGRESS,
+      MaintenanceTable.TRAINING_RECOVERY_CREDIT,
       MaintenanceTable.CANDIDATE_LEARNING_SESSION, MaintenanceTable.TRAINING_VIDEO_PROGRESS, MaintenanceTable.TRAINING_VIDEO_EXEMPTION,
       MaintenanceTable.TRAINING_SURVEY_RESPONSE, MaintenanceTable.TRAINING_REMINDER_DELIVERY,
       MaintenanceTable.TRAINING_AUDIENCE, MaintenanceTable.ASSESSMENT_ROSTER,

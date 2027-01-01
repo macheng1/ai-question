@@ -12,6 +12,7 @@ public interface TrainingCorrectionRepository {
                 @Param("reason") String reason, @Param("request") String request, @Param("impact") String impact,
                 @Param("expires") long expires);
     Map<String,Object> lock(@Param("id") String id, @Param("owner") long owner, @Param("training") long training);
+    Map<String,Object> lockRecovery(@Param("id") String id, @Param("owner") long owner, @Param("training") long training);
     void complete(@Param("id") String id, @Param("result") String result);
     List<Map<String,Object>> history(@Param("owner") long owner, @Param("training") long training);
 }

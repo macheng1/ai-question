@@ -18,5 +18,12 @@
        every original value is a separately bound parameter. -->
   <insert id="insertRow">INSERT INTO `${table}` <foreach collection="row" index="col" item="val" open="(" close=")" separator=",">`${col}`</foreach>
     VALUES <foreach collection="row" index="col" item="val" open="(" close=")" separator=",">#{val}</foreach></insert>
+  <!-- 历史学时不依赖旧视频外键，回档时需核实原企业、学员、培训与本次恢复的会话。 -->
+  <insert id="restoreCredit">
+    INSERT INTO training_recovery_credit(training_id,employee_id,session_id,old_video_id,current_video_id,studied_seconds,operation_id)
+    SELECT t.id,s.employee_id,s.id,#{row.old_video_id},#{row.current_video_id},#{row.studied_seconds,jdbcType=DOUBLE},#{row.operation_id}
+    FROM training t JOIN candidate_learning_session s ON s.training_id=t.id OR s.task_id=t.assessment_id
+    WHERE t.created_by=#{owner} AND t.id=#{row.training_id} AND s.id=#{row.session_id} AND s.employee_id=#{row.employee_id}
+  </insert>
   <insert id="receipt">INSERT INTO maintenance_employee_restore(operation_id,employee_id) VALUES(#{operation},#{employee})</insert>
 </mapper>

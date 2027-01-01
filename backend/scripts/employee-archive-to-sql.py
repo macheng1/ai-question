@@ -10,7 +10,7 @@ TABLES = (
     "organization_employee", "organization_external_identity", "training_scope_target",
     "assessment_scope_target", "training_audience", "assessment_roster", "learner_paper_binding",
     "candidate_learning_session", "candidate_video_progress", "candidate_material_progress",
-    "training_video_exemption", "assessment_participant", "assessment_attempt",
+    "training_recovery_credit", "training_video_exemption", "assessment_participant", "assessment_attempt",
     "assessment_attempt_question", "assessment_answer", "assessment_candidate_guard",
     "learning_clock", "training_survey_response", "training_reminder_delivery",
 )

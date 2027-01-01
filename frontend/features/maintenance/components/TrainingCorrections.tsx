@@ -6,7 +6,7 @@ import { apiClient } from "@/lib/api/client";
 import { getTraining, type Training, type TrainingAudienceScope } from "@/features/trainings/api";
 import { forgetExpiredUploads, prepareDraftVideo } from "@/features/trainings/video-upload";
 import { formatDuration } from "@/lib/duration";
-import type { Options } from "../api";
+import type { Options, RecoveryChange, RecoveryResult } from "../api";
 
 type Kind = "SCOPE" | "VIDEO" | "VIDEO_HOURS" | "TIME";
 const labels: Record<Kind, string> = { SCOPE: "调整学习范围", VIDEO: "补传培训视频", VIDEO_HOURS: "补录视频学时", TIME: "调整培训时间" };
@@ -23,7 +23,10 @@ type Impact = {
   affectedTrainings?: {id: number; name: string}[]; warnings?: string[];
 };
 type Preview = {id: string; expiresAt: number; impact: Impact};
-type Entry = {id: string; kind: Kind; reason: string; appliedAt: number; operatorId: number; impact: Impact};
+type Entry = { id: string; reason: string; appliedAt: number; operatorId: number } & (
+  | { kind: Kind; impact: Impact }
+  | { kind: "RECOVERY"; impact: RecoveryResult }
+);
 const field = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm";
 function message(e: unknown) { return e instanceof Error ? e.message : "请求失败，请稍后重试"; }
 function formatTime(value?: string) { return value?.replace("T", " ") || "未设置"; }
@@ -61,10 +64,11 @@ function Summary({ kind, impact: p, options }: {kind: Kind; impact: Impact; opti
   </div>;
 }
 
-function Editor({ id, options, onBusy }: {id: number; options: Options; onBusy: (v:boolean) => void}) {
+function Editor({ id, options, onBusy, recovery }: {id: number; options: Options; onBusy: (v:boolean) => void; recovery?: RecoveryChange}) {
   const base = `/management/maintenance/trainings/${id}/corrections`;
   const [course, setCourse] = useState<Training>();
   const [history, setHistory] = useState<Entry[]>([]);
+  const [historyError, setHistoryError] = useState("");
   const [revision, setRevision] = useState(0);
   const [kind, setKind] = useState<Kind>("SCOPE");
   const [scope, setScope] = useState<TrainingAudienceScope>({type:"ALL",ids:[]});
@@ -86,13 +90,29 @@ function Editor({ id, options, onBusy }: {id: number; options: Options; onBusy: 
   useEffect(() => {
     let active = true;
     setCourse(undefined); setError("");
-    Promise.all([getTraining(id), apiClient.get<Entry[]>(base)]).then(([t, entries]) => {
+    getTraining(id).then(t => {
       if (!active) return;
-      setCourse(t); setScope(t.audience ?? {type:"ALL", ids:[]}); setHistory(entries);
+      setCourse(t); setScope(t.audience ?? {type:"ALL", ids:[]});
       setStart(t.startAt ?? ""); setEnd(t.endAt ?? "");
     }).catch(e => { if (active) setError(message(e)); });
     return () => { active = false; };
-  }, [id, base, revision]);
+  }, [id, revision]);
+  // 恢复只递增一次培训版本。跨版本时保留原表单的并发校验，不接管其他管理员的变更。
+  useEffect(() => {
+    if (recovery?.trainingId !== id) return;
+    setPreview(undefined);
+    setCourse(current => current && current.version === recovery.previousVersion
+      ? { ...current, version: current.version + 1 } : current);
+  }, [id, recovery]);
+  // Refresh the audit trail independently so recovery cannot reset a correction draft.
+  useEffect(() => {
+    let active = true;
+    setHistoryError("");
+    apiClient.get<Entry[]>(base).then(entries => {
+      if (active) setHistory(entries);
+    }).catch(e => { if (active) setHistoryError(message(e)); });
+    return () => { active = false; };
+  }, [base, revision, recovery]);
   useEffect(() => {
     if (kind !== "VIDEO_HOURS") return;
     let active = true;
@@ -170,18 +190,28 @@ function Editor({ id, options, onBusy }: {id: number; options: Options; onBusy: 
       <Summary kind={kind} impact={preview.impact} options={options}/><p className="mt-2">原因　{reason}</p>
       {error && <p role="alert" className="mt-2 text-red-700">{error}</p>}
     </Modal>}
+    {historyError && <p role="alert" className="text-amber-800">纠错记录未能刷新，{historyError}</p>}
     {history.length>0 && <details><summary>最近纠错记录（{history.length}）</summary>{history.map(h=><article key={h.id} className="border-b py-2 text-sm">
-      <p>{new Date(h.appliedAt).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai"})}（北京时间） · {labels[h.kind]} · 操作人 ID {h.operatorId}</p>
-      <Summary kind={h.kind} impact={h.impact} options={options}/><p>原因　{h.reason}</p></article>)}</details>}
+      <p>{new Date(h.appliedAt).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai"})}（北京时间） · {h.kind === "RECOVERY" ? "恢复历史学习记录" : labels[h.kind]} · 操作人 ID {h.operatorId}</p>
+      {h.kind === "RECOVERY" ? <>
+        {h.impact.totals ? <>
+          <p>已处理 {h.impact.restored} 人，历史学时 {h.impact.totals.historicalCount} 人（{formatDuration(h.impact.totals.historicalSeconds)}），
+            按片长折算 {h.impact.totals.estimatedCount} 人（{formatDuration(h.impact.totals.estimatedSeconds)}），
+            仅恢复状态 {h.impact.totals.statusOnlyCount} 人。</p>
+          {h.impact.duration && <p className="break-words">原视频时长 {h.impact.duration.seconds} 秒 · 片长来源　{h.impact.duration.source}</p>}
+        </> : <p>已恢复 {h.impact.restored} 人，其中 {h.impact.withHours} 人补回了历史学时。</p>}
+        <p>旧视频 ID {h.impact.oldVideoId} · 当前视频 ID {h.impact.currentVideoId}</p>
+      </> : <Summary kind={h.kind} impact={h.impact} options={options}/>}
+      <p>原因　{h.reason}</p></article>)}</details>}
   </div>;
 }
-export function TrainingCorrections({options}: {options: Options}) {
+export function TrainingCorrections({options, recovery}: {options: Options; recovery?: RecoveryChange}) {
   const [id,setId] = useState<number>();
   const [busy,setBusy] = useState(false);
   return <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6" aria-label="进行中培训纠错">
     <h2 className="text-lg font-semibold">进行中培训纠错</h2>
     <Select aria-label="选择待纠错培训" disabled={busy} filter style={{width:"100%"}} value={id}
       placeholder="选择培训" optionList={options.trainings.map(t=>({label:t.name,value:t.id}))} onChange={v=>setId(Number(v))}/>
-    {id && <Editor key={id} id={id} options={options} onBusy={setBusy}/>}
+    {id && <Editor key={id} id={id} options={options} onBusy={setBusy} recovery={recovery?.trainingId === id ? recovery : undefined}/>}
   </section>;
 }

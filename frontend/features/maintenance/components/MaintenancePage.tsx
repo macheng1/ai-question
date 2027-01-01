@@ -2,10 +2,12 @@
 
 import { useEffect, useState } from "react";
 import { Button, Checkbox, Input, Select, Spin, Toast } from "@douyinfe/semi-ui";
-import { maintenanceApi, type FilterValues, type CleanupKind, type Operation, type Options, type Preview } from "../api";
+import { maintenanceApi, type FilterValues, type CleanupKind, type Operation, type Options, type Preview, type RecoveryChange } from "../api";
 
 import { RetakePicker, RetakeDetails } from "./RetakePicker";
 import { EmployeeRestore } from "./EmployeeRestore";
+import { EffectiveDateBackfill } from "./EffectiveDateBackfill";
+import { LearningRecovery } from "./LearningRecovery";
 import { TrainingCorrections } from "./TrainingCorrections";
 import { HrCallbackFailures } from "./HrCallbackFailures";
 import { MaintenanceFilters, FilterSummary } from "./MaintenanceFilters";
@@ -24,6 +26,7 @@ export function MaintenancePage() {
   const [kind, setKind] = useState<CleanupKind>("TRAININGS");
   const [attemptIds, setAttemptIds] = useState<number[]>([]);
   const [retakeRevision, setRetakeRevision] = useState(0);
+  const [recovery, setRecovery] = useState<RecoveryChange>();
   const [trainingIds, setTrainingIds] = useState<number[]>([]);
   const [departmentId, setDepartmentId] = useState<number | null>(null);
   const [employeeIds, setEmployeeIds] = useState<number[]>([]);
@@ -92,7 +95,14 @@ export function MaintenancePage() {
     <div className="mx-auto max-w-6xl space-y-6">
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div><p className="mb-2 text-sm font-medium text-slate-500">企业维护 / 数据清理</p><h1 className="text-3xl font-semibold">数据维护</h1><p className="mt-2 text-sm text-slate-500">核对范围后再执行，所有操作仅作用于当前登录企业。</p></div>
-        <div className="flex gap-2"><Button disabled={!!busy} onClick={() => window.location.assign("/profile/maintenance/logs")}>查看后端日志</Button><Button disabled={!!busy} onClick={() => window.location.assign("/profile/dashboard")}>返回概览</Button></div>
+        <div className="flex flex-wrap gap-2">
+          {options && <LearningRecovery key={options.account.id} options={options} now={now}
+            disabled={!!busy || loading || !!loadError} onRestored={change => { invalidate(); setRecovery(change); }} />}
+          {options && <EffectiveDateBackfill key={`dates-${options.account.id}`} now={now}
+            disabled={!!busy || loading || !!loadError} onSaved={() => { invalidate(); void load(); }} />}
+          <Button disabled={!!busy} onClick={() => window.location.assign("/profile/maintenance/logs")}>查看后端日志</Button>
+          <Button disabled={!!busy} onClick={() => window.location.assign("/profile/dashboard")}>返回概览</Button>
+        </div>
       </header>
       {loadError && <div className={panel} role="alert"><p className="mb-3 text-red-600">{loadError}</p><Button onClick={() => void load()}>重新加载</Button></div>}
       {loading && !options && <div className={panel}><Spin /> 正在读取企业数据…</div>}
@@ -100,7 +110,7 @@ export function MaintenancePage() {
         <section className={panel} aria-label="当前企业">
           <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-sm text-slate-500">当前企业</p><h2 className="mt-1 text-xl font-semibold">{options.account.unit_name || options.account.name}</h2></div><div className="text-sm leading-6 text-slate-600"><p>保留管理员：{options.account.name} · {options.account.phone}</p><p>账号及现有密码保持不变</p></div></div>
         </section>
-        <TrainingCorrections options={options} />
+        <TrainingCorrections options={options} recovery={recovery} />
         <EmployeeRestore disabled={!!busy} onRestored={() => { invalidate(); void load(); }} />
         <HrCallbackFailures />
         <div className="grid gap-6 lg:grid-cols-[1fr_1.25fr]">

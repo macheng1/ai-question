@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.aiquestion.repository.TrainingRecoveryRepository">
+  <!-- 执行时锁定实际匹配的会话、视频和进度，不依赖外连接对可空一侧的锁定行为。 -->
+  <sql id="lockRow"><if test="lock">FOR UPDATE</if></sql>
+  <select id="training" resultType="java.util.LinkedHashMap">
+    SELECT t.id,t.name,t.version,t.assessment_id assessmentId,t.publication_status publicationStatus,
+      (SELECT v.id FROM training_video v WHERE v.training_id=t.id ORDER BY v.id LIMIT 1 <include refid="lockRow"/>) videoId,
+      (SELECT COUNT(*) FROM training linked WHERE linked.assessment_id=t.assessment_id
+         AND linked.id&lt;&gt;t.id AND linked.created_by=t.created_by) otherLinkedTrainings,
+      (SELECT COUNT(*) FROM training_video tv WHERE tv.training_id=t.id) videoCount,
+      (SELECT COUNT(*) FROM training_material tm WHERE tm.training_id=t.id) materialCount
+    FROM training t
+    WHERE t.created_by=#{owner} AND t.id=#{training}
+    <include refid="lockRow"/>
+  </select>
+
+  <select id="learners" resultType="java.util.LinkedHashMap">
+    SELECT ta.employee_id employeeId,ta.candidate_name name,UNIX_TIMESTAMP(ta.assigned_at)*1000.0 assignedAt,
+      s.id sessionId,UNIX_TIMESTAMP(s.started_at)*1000.0 startedAt,
+      (SELECT UNIX_TIMESTAMP(ls.completed_at)*1000.0 FROM candidate_learning_session ls
+       WHERE ls.id=s.id AND ls.employee_id=ta.employee_id <include refid="lockRow"/>) confirmedAt,
+      CASE WHEN ts.id IS NOT NULL AND es.id IS NOT NULL AND ts.id&lt;&gt;es.id THEN 1 ELSE 0 END sessionConflict,
+      (SELECT UNIX_TIMESTAMP(x.submitted_at)*1000.0 FROM assessment_participant p
+       JOIN assessment_attempt x ON x.participant_id=p.id AND x.task_id=p.task_id
+       WHERE p.task_id=t.assessment_id AND p.employee_id=ta.employee_id
+         AND x.status IN ('SUBMITTED','PENDING_REVIEW') AND x.submitted_at IS NOT NULL
+       ORDER BY x.submitted_at,x.id LIMIT 1 <include refid="lockRow"/>) submittedAt,
+      (SELECT vp.studied_seconds FROM candidate_video_progress vp
+       WHERE vp.session_id=s.id AND vp.video_id=#{currentVideo} <include refid="lockRow"/>) currentSeconds,
+      COALESCE((SELECT vp.completed FROM candidate_video_progress vp
+       WHERE vp.session_id=s.id AND vp.video_id=#{currentVideo} <include refid="lockRow"/>),0) currentCompleted,
+      CASE WHEN EXISTS (SELECT 1 FROM training_video_exemption ex
+        WHERE ex.video_id=#{currentVideo} AND ex.employee_id=ta.employee_id
+        <include refid="lockRow"/>) THEN 1 ELSE 0 END exempt,
+      CASE WHEN EXISTS (SELECT 1 FROM training_recovery_credit c
+        WHERE c.training_id=t.id AND c.employee_id=ta.employee_id AND c.session_id=s.id
+        <include refid="lockRow"/>) THEN 1 ELSE 0 END recovered,
+      (SELECT c.operation_id FROM training_recovery_credit c
+       JOIN training_correction o ON o.id=c.operation_id AND o.owner_id=t.created_by AND o.training_id=t.id
+         AND o.kind='RECOVERY' AND o.applied_at IS NOT NULL
+       WHERE c.training_id=t.id AND c.employee_id=ta.employee_id AND c.session_id=s.id
+         AND c.old_video_id=#{oldVideo} AND c.current_video_id=#{currentVideo} AND c.studied_seconds IS NULL
+       <include refid="lockRow"/>) missingOperation
+    FROM training t JOIN training_audience ta ON ta.training_id=t.id
+    LEFT JOIN candidate_learning_session ts ON ts.training_id=t.id AND ts.employee_id=ta.employee_id
+    LEFT JOIN candidate_learning_session es ON es.task_id=t.assessment_id AND es.employee_id=ta.employee_id
+    LEFT JOIN candidate_learning_session s ON s.id=COALESCE(GREATEST(ts.id,es.id),ts.id,es.id)
+    WHERE t.id=#{training}
+    ORDER BY ta.employee_id
+    <include refid="lockRow"/>
+  </select>
+
+  <select id="corrections" resultType="java.util.LinkedHashMap">
+    SELECT c.result_json resultJson,UNIX_TIMESTAMP(c.applied_at)*1000.0 appliedAt
+    FROM training t JOIN training_correction c ON c.training_id=t.id AND c.owner_id=t.created_by
+    WHERE t.id=#{training} AND c.kind='VIDEO_HOURS' AND c.applied_at IS NOT NULL
+    ORDER BY c.applied_at,c.id
+  </select>
+
+  <insert id="exempt">
+    INSERT INTO training_video_exemption(video_id,employee_id) VALUES(#{video},#{employee})
+  </insert>
+
+  <update id="confirm">
+    UPDATE candidate_learning_session SET completed_at=FROM_UNIXTIME(#{completedAt}/1000.0)
+    WHERE id=#{session} AND employee_id=#{employee} AND completed_at IS NULL
+  </update>
+
+  <insert id="credit">
+    INSERT INTO training_recovery_credit(training_id,employee_id,session_id,old_video_id,current_video_id,studied_seconds,operation_id)
+    VALUES(#{training},#{employee},#{session},#{oldVideo},#{currentVideo},#{seconds,jdbcType=DOUBLE},#{operation})
+  </insert>
+
+  <!-- A second pass can only fill the very same status-only credit. Never rewrite existing hours. -->
+  <update id="fillMissing">
+    UPDATE training_recovery_credit SET studied_seconds=#{seconds},operation_id=#{operation}
+    WHERE training_id=#{training} AND employee_id=#{employee} AND session_id=#{session}
+      AND old_video_id=#{oldVideo} AND current_video_id=#{currentVideo}
+      AND studied_seconds IS NULL AND operation_id=#{previous}
+  </update>
+</mapper>

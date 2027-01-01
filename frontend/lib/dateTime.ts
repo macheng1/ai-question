@@ -14,7 +14,7 @@ export function dateText(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
-export const effectiveDateHint = "取 HR 最近一次成功推送的非空预计入职日期，未提供时显示“—”。";
+export const effectiveDateHint = "优先取 HR 最近一次成功推送的非空预计入职日期，缺失时使用运维补录日期，两者均无时显示“—”。";
 
 export function formatEffectiveDate(value?: string | null) {
   return value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : "—";
