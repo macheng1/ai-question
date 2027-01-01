@@ -15,4 +15,7 @@ public interface PreOnboardingResultRepository {
   int insertCallbackTask(@Param("enterpriseId") long enterpriseId, @Param("employeeId") long employeeId, @Param("batchCode") String batchCode, @Param("requestId") String requestId, @Param("result") String result, @Param("payload") String payload);
   List<Map<String, Object>> findCallbackTask(@Param("employeeId") long employeeId);
   int updateCallbackTask(@Param("employeeId") long employeeId, @Param("requestId") String requestId, @Param("result") String result, @Param("payload") String payload);
+  int requeueCallbackTask(@Param("owner") long owner, @Param("employeeId") long employeeId,
+      @Param("previousRequestId") String previousRequestId, @Param("batchCode") String batchCode,
+      @Param("requestId") String requestId, @Param("result") String result, @Param("payload") String payload);
 }

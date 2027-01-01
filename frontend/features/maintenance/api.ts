@@ -9,7 +9,7 @@ export type Options = {
   account: Account;
   trainings: { id: number; name: string }[];
   departments: { id: number; name: string }[];
-  employees: { id: number; name: string; phone: string; department_id: number; status: string }[];
+  employees: { id: number; name: string; phone: string; department_id: number; status: string; data_source?: string }[];
 };
 export type Preview = {
   id: string; kind: CleanupKind; expiresAt: number; account: Account;
@@ -28,6 +28,12 @@ export type HrCallbackFailure = {
   lastError: string | null; failedAt: string | null;
 };
 export type HrCallbackFailurePage = { records: HrCallbackFailure[]; total: number; page: number; pageSize: number };
+export type HrCallbackQueueResult = {
+  employeeId: number;
+  status: "QUEUED" | "ALREADY_QUEUED" | "ALREADY_SENT" | "SKIPPED" | "ERROR";
+  result: "PASS" | "FAIL" | null;
+  reasons: string[];
+};
 export type RestoreBatch = { id: string; deletedAt: string; employees: Target[]; restored: number[] };
 export type RecoveryRow = {
   employeeId: number; name: string; status: "READY" | "SKIP" | "REVIEW"; detail: string;
@@ -83,6 +89,8 @@ export const maintenanceApi = {
   preview: (selection: Selection) => apiClient.post<Preview>(`${base}/preview`, selection, { timeout: 90000 }),
   execute: (id: string, confirmation: string) => apiClient.post<Operation>(`${base}/operations/${encodeURIComponent(id)}/execute`, { confirmation }, { timeout: 90000 }),
   history: () => apiClient.get<Operation[]>(`${base}/operations`),
+  queueHrCallbacks: (employeeIds: number[]) =>
+    apiClient.post<HrCallbackQueueResult[]>(`${base}/hr-callbacks/batch`, { employeeIds }, { timeout: 90000 }),
   failedHrCallbacks: (page: number, pageSize: number, keyword?: string) =>
     apiClient.get<HrCallbackFailurePage>(`${base}/hr-callbacks/failed`, { page, pageSize, keyword: keyword || undefined }),
   retryHrCallback: (id: number) => apiClient.post<{taskId: number; status: "PENDING"; message: string}>(`${base}/hr-callbacks/${id}/retry`),

@@ -54,7 +54,7 @@
     GROUP BY ta.employee_id ORDER BY ta.employee_id LIMIT #{limit}
   </select>
   <select id="findCallbackTask" resultType="java.util.LinkedHashMap">
-    SELECT result,status FROM pre_onboarding_callback_task WHERE employee_id=#{employeeId}
+    SELECT request_id requestId,result,status FROM pre_onboarding_callback_task WHERE employee_id=#{employeeId}
   </select>
   <insert id="insertCallbackTask">
     INSERT INTO pre_onboarding_callback_task(enterprise_id,employee_id,batch_code,request_id,result,payload_json,next_retry_at) VALUES(#{enterpriseId},#{employeeId},#{batchCode},#{requestId},#{result},CAST(#{payload} AS JSON),CURRENT_TIMESTAMP(3))
@@ -63,5 +63,13 @@
     UPDATE pre_onboarding_callback_task
     SET request_id=#{requestId},result=#{result},payload_json=CAST(#{payload} AS JSON),status='PENDING',retry_count=0,next_retry_at=CURRENT_TIMESTAMP(3),failed_at=NULL,failure_notified_at=NULL,last_http_status=NULL,last_error=NULL,sent_at=NULL,claim_token=NULL,claimed_at=NULL
     WHERE employee_id=#{employeeId} AND result &lt;&gt; #{result}
+  </update>
+  <update id="requeueCallbackTask">
+    UPDATE pre_onboarding_callback_task
+    SET batch_code=#{batchCode},request_id=#{requestId},result=#{result},payload_json=CAST(#{payload} AS JSON),
+        status='PENDING',retry_count=0,next_retry_at=CURRENT_TIMESTAMP(3),failed_at=NULL,failure_notified_at=NULL,
+        last_http_status=NULL,last_error=NULL,sent_at=NULL,claim_token=NULL,claimed_at=NULL
+    WHERE enterprise_id=#{owner} AND employee_id=#{employeeId} AND request_id=#{previousRequestId}
+      AND (status='FAILED' OR (status='SENT' AND result &lt;&gt; #{result}))
   </update>
 </mapper>

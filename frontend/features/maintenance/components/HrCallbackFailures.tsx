@@ -2,13 +2,14 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Button, Input, Modal, Pagination, Spin, Table, Toast } from "@douyinfe/semi-ui";
-import { maintenanceApi, type HrCallbackFailure, type HrCallbackFailurePage } from "../api";
+import { maintenanceApi, type HrCallbackFailure, type HrCallbackFailurePage, type Options } from "../api";
+import { HrCallbackBatch } from "./HrCallbackBatch";
 
 const pageSize = 20;
 const message = (error: unknown) => error instanceof Error ? error.message : "请求失败，请稍后重试";
 const time = (value: string | null) => value ? `${value.replace("T", " ").slice(0, 19)}（北京时间）` : "—";
 
-export function HrCallbackFailures() {
+export function HrCallbackFailures({ employees, disabled }: { employees: Options["employees"]; disabled: boolean }) {
   const [data, setData] = useState<HrCallbackFailurePage>();
   const [page, setPage] = useState(1);
   const [input, setInput] = useState("");
@@ -57,9 +58,11 @@ export function HrCallbackFailures() {
 
   return <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6" aria-label="HR培训结果回传">
     <div className="flex flex-wrap items-start justify-between gap-3">
-      <div><h2 className="text-lg font-semibold">HR 培训结果回传</h2><p className="mt-2 text-sm text-slate-500">显示当前企业达到自动重试上限的任务。恢复后将在下一次定时扫描时重新发送。</p></div>
+      <div><h2 className="text-lg font-semibold">HR 培训结果回传</h2></div>
       <Button loading={loading} disabled={retrying !== undefined} onClick={() => void load()}>刷新</Button>
     </div>
+    <HrCallbackBatch employees={employees} disabled={disabled} onQueued={() => void load()} />
+    <h3 className="mt-6 text-base font-semibold">回传失败任务</h3>
     <div className="mt-4 flex flex-col gap-2 sm:flex-row">
       <Input aria-label="搜索HR回传失败任务" value={input} disabled={retrying !== undefined}
         placeholder="搜索姓名、手机号或批次号" onChange={setInput} onEnterPress={search} />

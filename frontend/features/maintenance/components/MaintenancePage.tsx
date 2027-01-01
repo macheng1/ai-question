@@ -112,7 +112,7 @@ export function MaintenancePage() {
         </section>
         <TrainingCorrections options={options} recovery={recovery} />
         <EmployeeRestore disabled={!!busy} onRestored={() => { invalidate(); void load(); }} />
-        <HrCallbackFailures />
+        <HrCallbackFailures employees={options.employees} disabled={!!busy || loading || !!loadError} />
         <div className="grid gap-6 lg:grid-cols-[1fr_1.25fr]">
           <section className={`${panel} space-y-5`}>
             <h2 className="text-lg font-semibold">1. 选择清理范围</h2>

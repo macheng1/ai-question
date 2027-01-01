@@ -4,6 +4,7 @@ import com.aiquestion.common.ApiResponse;
 import com.aiquestion.security.ManagementAccess;
 import com.aiquestion.service.HrCallbackMaintenanceService;
 import com.aiquestion.service.MaintenanceService;
+import com.aiquestion.service.PreOnboardingResultService;
 import java.util.List;
 import org.springframework.web.bind.annotation.*;
 
@@ -40,5 +41,11 @@ public class MaintenanceController {
   @PostMapping("/hr-callbacks/{id}/retry")
   public ApiResponse<HrCallbackMaintenanceService.RetryResult> retryCallback(@PathVariable long id) {
     return ApiResponse.ok(hrCallbacks.retry(ManagementAccess.userId(), id));
+  }
+  public record BatchCallbackRequest(List<Long> employeeIds) {}
+
+  @PostMapping("/hr-callbacks/batch")
+  public ApiResponse<List<PreOnboardingResultService.QueueResult>> queueCallbacks(@RequestBody BatchCallbackRequest request) {
+    return ApiResponse.ok(hrCallbacks.queueBatch(ManagementAccess.userId(), request.employeeIds()));
   }
 }

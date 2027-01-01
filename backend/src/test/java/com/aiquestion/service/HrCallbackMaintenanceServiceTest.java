@@ -22,7 +22,7 @@ class HrCallbackMaintenanceServiceTest {
     row.put("lastError", "gateway timeout"); row.put("failedAt", "2026-12-08T10:00:00");
     when(repository.findFailedCallbacks(11L, "张三", 20, 20)).thenReturn(List.of(row));
 
-    var page = new HrCallbackMaintenanceService(repository).failed(11L, 2, 20, " 张三 ");
+    var page = new HrCallbackMaintenanceService(repository, mock(PreOnboardingResultService.class)).failed(11L, 2, 20, " 张三 ");
 
     assertEquals(1, page.total());
     assertEquals(7L, page.records().get(0).id());
@@ -34,7 +34,7 @@ class HrCallbackMaintenanceServiceTest {
   void restoresOnlyFailedTaskOwnedByCurrentEnterprise() {
     var repository = mock(PreOnboardingIntegrationRepository.class);
     when(repository.resetCallbackForRetry(11L, 7L)).thenReturn(1);
-    var service = new HrCallbackMaintenanceService(repository);
+    var service = new HrCallbackMaintenanceService(repository, mock(PreOnboardingResultService.class));
 
     var result = service.retry(11L, 7L);
 
@@ -45,10 +45,26 @@ class HrCallbackMaintenanceServiceTest {
   @Test
   void rejectsTaskThatIsMissingOwnedByAnotherEnterpriseOrNotFailed() {
     var repository = mock(PreOnboardingIntegrationRepository.class);
-    var service = new HrCallbackMaintenanceService(repository);
+    var service = new HrCallbackMaintenanceService(repository, mock(PreOnboardingResultService.class));
 
     assertThrows(BusinessException.class, () -> service.retry(11L, 7L));
 
     verify(repository).resetCallbackForRetry(11L, 7L);
+  }
+
+  @Test
+  void batchDeduplicatesAndReportsErrorsPerEmployee() {
+    var results = mock(PreOnboardingResultService.class);
+    var service = new HrCallbackMaintenanceService(mock(PreOnboardingIntegrationRepository.class), results);
+    var queued = new PreOnboardingResultService.QueueResult(8, PreOnboardingResultService.QueueStatus.QUEUED, "PASS", List.of());
+    when(results.queueFromMaintenance(11L, 7L)).thenThrow(new org.springframework.dao.DataAccessResourceFailureException("unavailable"));
+    when(results.queueFromMaintenance(11L, 8L)).thenReturn(queued);
+
+    var outcomes = service.queueBatch(11L, List.of(7L, 7L, 8L));
+
+    assertEquals(PreOnboardingResultService.QueueStatus.ERROR, outcomes.get(0).status());
+    assertEquals(queued, outcomes.get(1));
+    verify(results).queueFromMaintenance(11L, 7L);
+    verify(results).queueFromMaintenance(11L, 8L);
   }
 }

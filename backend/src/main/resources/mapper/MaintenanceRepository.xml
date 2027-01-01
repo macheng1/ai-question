@@ -142,7 +142,7 @@
 <select id="account" resultType="java.util.LinkedHashMap">SELECT id,name,phone,unit_name FROM app_user WHERE id=#{owner} AND status='ACTIVE'</select>
 <select id="trainings" resultType="java.util.LinkedHashMap">SELECT id,name,assessment_id,copied_assessment_id,category,requirement_type,start_at,end_at,created_at FROM training WHERE created_by=#{owner} ORDER BY id</select>
 <select id="departments" resultType="java.util.LinkedHashMap">SELECT id,name FROM organization_department WHERE created_by=#{owner} ORDER BY id</select>
-<select id="employees" resultType="java.util.LinkedHashMap">SELECT id,name,phone,department_id,status,employee_no,learner_type,created_at FROM organization_employee WHERE created_by=#{owner} ORDER BY id</select>
+<select id="employees" resultType="java.util.LinkedHashMap">SELECT id,name,phone,department_id,status,employee_no,learner_type,created_at,data_source FROM organization_employee WHERE created_by=#{owner} ORDER BY id</select>
 <select id="examIds" resultType="long">SELECT id FROM assessment_task WHERE created_by=#{owner} ORDER BY id</select>
 <select id="examReferencedElsewhere" resultType="int">SELECT COUNT(*) FROM training WHERE (assessment_id=#{exam} OR copied_assessment_id=#{exam}) AND id NOT IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach></select>
 <select id="examOwner" resultType="long">SELECT created_by FROM assessment_task WHERE id=#{exam}</select>
