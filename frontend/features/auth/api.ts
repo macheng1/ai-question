@@ -21,6 +21,7 @@ export type UserProfile = {
   enterpriseId: number;
   email?: string;
   departmentName?: string;
+  effectiveDate?: string | null;
   unitName?: string;
   province?: string;
   city?: string;

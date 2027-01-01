@@ -8,9 +8,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.aiquestion.common.GlobalExceptionHandler;
 import com.aiquestion.controller.DashboardController;
+import com.aiquestion.controller.LearnerSessionController;
 import com.aiquestion.controller.OrganizationController;
 import com.aiquestion.controller.OverdueRosterController;
 import com.aiquestion.integration.TrainingReminderMailer;
+import com.aiquestion.security.JwtTokenService;
+import com.aiquestion.service.AccountService;
 import com.aiquestion.service.DashboardService;
 import com.aiquestion.service.EmployeeWorkbookService;
 import com.aiquestion.service.OrganizationService;
@@ -46,7 +49,7 @@ class DashboardEffectiveDateTest {
     var config = new Configuration(new Environment("test", new JdbcTransactionFactory(), db));
     config.setCallSettersOnNulls(true);
     for (String file : List.of("DashboardRepository.xml", "DashboardExamHistoryRepository.xml", "OrganizationRepository.xml",
-        "LearnerRecordRepository.xml", "TrainingLogRepository.xml")) {
+        "LearnerRecordRepository.xml", "TrainingLogRepository.xml", "AccountRepository.xml")) {
       try (var stream = getClass().getResourceAsStream("/mapper/" + file)) {
         new XMLMapperBuilder(stream, config, file, config.getSqlFragments()).parse();
       }
@@ -109,6 +112,39 @@ class DashboardEffectiveDateTest {
   }
 
   @AfterEach void close() { session.close(); }
+
+  @Test void learnerProfileUsesOwnEffectiveDateWithoutRequiringATraining() throws Exception {
+    try (var sql = session.getConnection().createStatement()) {
+      sql.execute("""
+          CREATE TABLE app_user(id BIGINT,unit_name VARCHAR,status VARCHAR);
+          INSERT INTO app_user VALUES (7,'测试企业','ACTIVE'),(8,'其他企业','ACTIVE');
+          UPDATE organization_employee SET status='ACTIVE';
+          UPDATE organization_employee SET manual_effective_date='2026-12-01' WHERE id IN (21,23);
+          DELETE FROM training_audience WHERE employee_id=23;
+          """);
+    }
+    var tokens = mock(JwtTokenService.class);
+    var accounts = new AccountService(session.getMapper(AccountRepository.class), tokens, null);
+    var mvc = MockMvcBuilders.standaloneSetup(new LearnerSessionController(null, accounts, tokens))
+        .setControllerAdvice(new GlobalExceptionHandler()).build();
+    when(tokens.subject("hr", false)).thenReturn("employee:21");
+    when(tokens.subject("manual", false)).thenReturn("employee:23");
+    when(tokens.subject("empty", false)).thenReturn("employee:24");
+    mvc.perform(get("/learner/me").header("Authorization", "Bearer hr").param("employeeId","25"))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.data.userId").value(21))
+        .andExpect(jsonPath("$.data.accountType").value("EMPLOYEE"))
+        .andExpect(jsonPath("$.data.enterpriseId").value(7))
+        .andExpect(jsonPath("$.data.departmentName").value("研发"))
+        .andExpect(jsonPath("$.data.effectiveDate").value("2026-12-20"));
+    mvc.perform(get("/learner/me").header("Authorization", "Bearer manual"))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.data.effectiveDate").value("2026-12-01"));
+    mvc.perform(get("/learner/me").header("Authorization", "Bearer empty"))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.data.effectiveDate").doesNotExist());
+    assertTrue(session.getMapper(AccountRepository.class).findLearnerProfile(7, 25).isEmpty());
+    when(tokens.subject("admin", false)).thenReturn("7");
+    mvc.perform(get("/learner/me").header("Authorization", "Bearer admin")).andExpect(status().isForbidden());
+    mvc.perform(get("/learner/me")).andExpect(status().isUnauthorized());
+  }
 
   private List<Long> employees(Map<String, Object> filters) {
     return dashboard.rows(7, filters).stream().map(row -> (Long) row.get("employeeId")).toList();

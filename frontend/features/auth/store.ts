@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { TOKEN_KEY, LEARNER_TOKEN_KEY } from "@/lib/api/http";
 import type { UserProfile } from "./api";
 
-type User = Pick<UserProfile, "userId" | "phone" | "name" | "accountType" | "enterpriseId">;
+type User = Pick<UserProfile, "userId" | "phone" | "name" | "accountType" | "enterpriseId" | "effectiveDate">;
 type AuthState = {
   user: User | null;
   accessToken: string | null;

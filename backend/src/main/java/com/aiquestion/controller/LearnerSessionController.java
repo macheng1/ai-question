@@ -40,7 +40,7 @@ public class LearnerSessionController {
   }
 
   @GetMapping("/me")
-  public ApiResponse<AccountService.Profile> me(@RequestHeader(value="Authorization", required=false) String authorization) {
-    return ApiResponse.ok(accounts.employee(accounts.requireEmployee(authorization).accountId()));
+  public ApiResponse<AccountService.LearnerProfile> me(@RequestHeader(value="Authorization", required=false) String authorization) {
+    return ApiResponse.ok(accounts.learnerProfile(authorization));
   }
 }

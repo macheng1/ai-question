@@ -7,11 +7,24 @@
   <select id="countActiveAdministrator" resultType="java.lang.Integer">
     SELECT COUNT(*) FROM app_user WHERE id=#{accountId} AND status='ACTIVE'
   </select>
+  <sql id="employeeColumns">
+    e.id,e.name,e.phone,e.email,e.created_by,u.unit_name,d.name department_name
+  </sql>
+  <sql id="activeEmployee">
+    FROM organization_employee e JOIN app_user u ON u.id=e.created_by AND u.status='ACTIVE'
+    JOIN organization_department d ON d.id=e.department_id
+    WHERE e.id=#{employeeId} AND e.status='ACTIVE'
+  </sql>
   <select id="findActiveEmployeeProfile" resultType="java.util.LinkedHashMap">
-    SELECT e.id,e.name,e.phone,e.email,e.created_by,u.unit_name,d.name department_name
-FROM organization_employee e JOIN app_user u ON u.id=e.created_by AND u.status='ACTIVE'
-JOIN organization_department d ON d.id=e.department_id
-WHERE e.id=#{employeeId} AND e.status='ACTIVE'
-
+    SELECT <include refid="employeeColumns"/>
+    <include refid="activeEmployee"/>
+  </select>
+  <!-- 仅查看本人资料时查询入职日期，学习、考试等日常鉴权仍走轻量查询。 -->
+  <select id="findLearnerProfile" resultType="java.util.LinkedHashMap">
+    SELECT <include refid="employeeColumns"/>,
+      <include refid="com.aiquestion.repository.DashboardRepository.effectiveDateColumn">
+        <property name="employee" value="e.id"/>
+      </include>
+    <include refid="activeEmployee"/> AND e.created_by=#{owner}
   </select>
 </mapper>

@@ -1,5 +1,8 @@
 "use client";
 import { formatDuration } from "@/lib/duration";
+import { formatEffectiveDate } from "@/lib/dateTime";
+import { getLearnerProfile } from "@/features/auth/learner-session";
+import { useLearnerStore } from "@/features/auth/store";
 import { SurveyFeedbackModal } from "./SurveyFeedbackModal";
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -13,6 +16,7 @@ import {
   Spin,
   Tag,
   Table,
+  Toast,
   Typography,
   Progress,
   Space,
@@ -40,6 +44,8 @@ export function TrainingList({
   examRecords?: ExamRecord[];
 }) {
   const router = useRouter();
+  const showEffectiveDate = !surveys && !exams;
+  const effectiveDate = useLearnerStore((state) => state.user?.effectiveDate);
   const [surveyId, setSurveyId] = useState<string>();
   const [rows, setRows] = useState<LearnerTraining[]>([]);
   const [loading, setLoading] = useState(true);
@@ -48,6 +54,22 @@ export function TrainingList({
   const [status, setStatus] = useState<string>();
   const [requirement, setRequirement] = useState<string>();
   const [reload, setReload] = useState(0);
+  useEffect(() => {
+    // 进入页面时 AuthGuard 已取回本人资料，手动刷新时再同步 HR 或运维更新的日期。
+    if (!showEffectiveDate || !reload) return;
+    const { user } = useLearnerStore.getState();
+    if (!user) return;
+    let active = true;
+    getLearnerProfile().then((profile) => {
+      if (active && useLearnerStore.getState().user === user &&
+          profile.userId === user.userId && profile.enterpriseId === user.enterpriseId) {
+        useLearnerStore.setState({ user: profile });
+      }
+    }).catch(() => {
+      if (active && useLearnerStore.getState().user === user) Toast.warning("预计入职时间刷新失败，请重试");
+    });
+    return () => { active = false; };
+  }, [reload, showEffectiveDate]);
   useEffect(() => {
     let active = true;
     setLoading(true);
@@ -78,9 +100,19 @@ export function TrainingList({
     <div className="flex flex-col gap-5">
       <SurveyFeedbackModal id={surveyId} onClose={() => setSurveyId(undefined)} />
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <Typography.Title heading={2} className="!m-0 !text-[28px] !font-semibold !text-[#183f35]">
-          {surveys ? "满意度评估" : exams ? "我的考试" : "我的培训"}
-        </Typography.Title>
+        <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1">
+          <Typography.Title heading={2} className="!m-0 !text-[28px] !font-semibold !text-[#183f35]">
+            {surveys ? "满意度评估" : exams ? "我的考试" : "我的培训"}
+          </Typography.Title>
+          {showEffectiveDate && (
+            <span className="whitespace-nowrap text-sm text-[var(--semi-color-text-2)]">
+              预计入职时间
+              <span className="ml-2 font-medium tabular-nums text-[var(--semi-color-text-0)]">
+                {formatEffectiveDate(effectiveDate)}
+              </span>
+            </span>
+          )}
+        </div>
         <Button onClick={() => setReload((n) => n + 1)} loading={loading}>
           刷新
         </Button>

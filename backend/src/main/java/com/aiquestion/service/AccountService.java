@@ -6,6 +6,10 @@ import com.aiquestion.security.*;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import com.aiquestion.repository.AccountRepository;
+import com.aiquestion.repository.RepositoryRows;
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
+import java.util.List;
+import java.util.Map;
 
 /**
  * Resolves authenticated accounts; employee credentials never become management identities.
@@ -27,6 +31,8 @@ public class AccountService {
 
     public record Profile(long userId, String name, String phone, String email, String unitName, String departmentName, AccountType accountType, long enterpriseId) {
     }
+
+    public record LearnerProfile(@JsonUnwrapped Profile profile, String effectiveDate) {}
 
     public Profile loginAdministrator(String phone, String password) {
         record Administrator(long id, String name, String phone, String unitName, String hash) {
@@ -78,9 +84,25 @@ public class AccountService {
     }
 
     public Profile employee(long id) {
-        var rows = persistence.findActiveEmployeeProfile(id).stream().map(rs -> new Profile(com.aiquestion.repository.RepositoryRows.longValue(rs, "id"), com.aiquestion.repository.RepositoryRows.string(rs, "name"), com.aiquestion.repository.RepositoryRows.string(rs, "phone"), com.aiquestion.repository.RepositoryRows.string(rs, "email"), com.aiquestion.repository.RepositoryRows.string(rs, "unit_name"), com.aiquestion.repository.RepositoryRows.string(rs, "department_name"), AccountType.EMPLOYEE, com.aiquestion.repository.RepositoryRows.longValue(rs, "created_by"))).toList();
+        return employeeProfile(requireActiveRow(persistence.findActiveEmployeeProfile(id)));
+    }
+
+    public LearnerProfile learnerProfile(String authorization) {
+        var identity = requireEmployee(authorization);
+        var row = requireActiveRow(persistence.findLearnerProfile(identity.enterpriseId(), identity.accountId()));
+        return new LearnerProfile(employeeProfile(row), RepositoryRows.string(row, "effectiveDate"));
+    }
+
+    private Map<String, Object> requireActiveRow(List<Map<String, Object>> rows) {
         if (rows.size() != 1)
             throw new BusinessException(ErrorCode.UNAUTHORIZED);
         return rows.get(0);
+    }
+
+    private Profile employeeProfile(Map<String, Object> row) {
+        return new Profile(RepositoryRows.longValue(row, "id"), RepositoryRows.string(row, "name"),
+                RepositoryRows.string(row, "phone"), RepositoryRows.string(row, "email"),
+                RepositoryRows.string(row, "unit_name"), RepositoryRows.string(row, "department_name"),
+                AccountType.EMPLOYEE, RepositoryRows.longValue(row, "created_by"));
     }
 }

@@ -18,6 +18,7 @@ import {
 } from "../api";
 import { getLearnerProfile } from "../learner-session";
 import { useAuthStore } from "../store";
+import { formatEffectiveDate } from "@/lib/dateTime";
 
 function requireAdminLogin(reason: "account-updated" | "phone-only") {
   useAuthStore.getState().clearSession();
@@ -48,6 +49,7 @@ export function AccountSettings({ employee = false }: { employee?: boolean }) {
                   { key: "邮箱", value: profile.email || "未填写" },
                   { key: "企业", value: profile.unitName || "—" },
                   { key: "部门", value: profile.departmentName || "—" },
+                  { key: "预计入职时间", value: formatEffectiveDate(profile.effectiveDate) },
                 ]}
               />
               <Typography.Text type="secondary">
