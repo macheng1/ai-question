@@ -29,6 +29,25 @@ class MapperContractTest {
   }
 
   @Test
+  void recoverySubqueryKeepsOuterReferencesOutOfJoinOnForMySql57() throws Exception {
+    var configuration = new Configuration();
+    try (var stream = getClass().getResourceAsStream("/mapper/TrainingRecoveryRepository.xml")) {
+      new XMLMapperBuilder(stream, configuration, "TrainingRecoveryRepository.xml", configuration.getSqlFragments()).parse();
+    }
+    var statement = configuration.getMappedStatement(TrainingRecoveryRepository.class.getName() + ".learners");
+    var join = Pattern.compile("(?is)\\bJOIN\\s+training_correction\\s+o\\s+ON\\s+(.*?)\\bWHERE\\b");
+    for (boolean lock : new boolean[]{false, true}) {
+      var sql = statement.getBoundSql(java.util.Map.of("training", 1L, "currentVideo", 22L,
+          "oldVideo", 20L, "lock", lock)).getSql();
+      var on = join.matcher(sql);
+      assertTrue(on.find(), "缺少补录操作关联");
+      assertFalse(Pattern.compile("(?i)\\bt\\.").matcher(on.group(1)).find(),
+          () -> "子查询 ON 不应引用外层培训表：" + on.group(1));
+      assertEquals(lock, sql.stripTrailing().endsWith("FOR UPDATE"));
+    }
+  }
+
+  @Test
   void invitationFilterBuildsTenantScopedSqlForTrainingAndLearnerQueries() throws Exception {
     var configuration = new Configuration();
     try (var stream = Files.newInputStream(Path.of("src/main/resources/mapper/DashboardRepository.xml"))) {

@@ -37,9 +37,11 @@
         WHERE c.training_id=t.id AND c.employee_id=ta.employee_id AND c.session_id=s.id
         <include refid="lockRow"/>) THEN 1 ELSE 0 END recovered,
       (SELECT c.operation_id FROM training_recovery_credit c
-       JOIN training_correction o ON o.id=c.operation_id AND o.owner_id=t.created_by AND o.training_id=t.id
+       <!-- MySQL 5.7 在子查询的 WHERE 中关联外层培训，ON 仅引用本层表。 -->
+       JOIN training_correction o ON o.id=c.operation_id
          AND o.kind='RECOVERY' AND o.applied_at IS NOT NULL
        WHERE c.training_id=t.id AND c.employee_id=ta.employee_id AND c.session_id=s.id
+         AND o.owner_id=t.created_by AND o.training_id=t.id
          AND c.old_video_id=#{oldVideo} AND c.current_video_id=#{currentVideo} AND c.studied_seconds IS NULL
        <include refid="lockRow"/>) missingOperation
     FROM training t JOIN training_audience ta ON ta.training_id=t.id

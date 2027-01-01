@@ -309,6 +309,23 @@ class TrainingRecoveryServiceTest {
         assertEquals(first.id(),audit.path("actions").get(0).path("before").path("missingOperation").asText());
     }
 
+    @Test void supplementRequiresTheSameEnterpriseAndTrainingAtEstimateAndExecution() {
+        var first = preview();
+        apply(first.id());
+        var plan = prepare(service.estimate(1,7,"更换原片",RUNTIME));
+        assertEquals(1, plan.recoverable());
+
+        db.update("UPDATE training_correction SET owner_id=8 WHERE id=?", first.id());
+        assertEquals(0, service.estimate(1,7,"更换原片",RUNTIME).recoverable());
+        assertThrows(BusinessException.class, () -> apply(plan.id()));
+
+        db.update("UPDATE training_correction SET owner_id=7, training_id=2 WHERE id=?", first.id());
+        assertEquals(0, service.estimate(1,7,"更换原片",RUNTIME).recoverable());
+        assertThrows(BusinessException.class, () -> apply(plan.id()));
+        assertEquals(1, count("training_recovery_credit WHERE session_id=102 AND studied_seconds IS NULL"));
+        assertEquals(2, count("training_video_exemption"));
+    }
+
     @Test void recoveredStatusPrefersNewEvidenceAndNeverOverwritesAnExistingCredit() {
         apply(preview().id());
         when(logs.scan(7,1,22)).thenReturn(new Evidence(chain,Map.of(new Key(3,102,20),12.3)));
