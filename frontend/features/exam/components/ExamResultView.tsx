@@ -31,10 +31,10 @@ export function ExamResultView(props: ExamResultViewProps) {
   useEffect(() => {
     const query = new URLSearchParams(window.location.search);
     const id = query.get("trainingId");
-    setTrainingId(id && /^\d+$/.test(id) ? id : "");
+    setTrainingId(id && paper.trainingId ? String(paper.trainingId) : "");
     setFromLearner(query.get("fromLearner") === "1");
     setFromHistory(query.get("from") === "history");
-  }, []);
+  }, [paper.trainingId]);
   const withContext = (path: string) => {
     const context = fromHistory ? "from=history" : trainingId ? `trainingId=${trainingId}` : "";
     if (fromLearner && !fromHistory) path += `${path.includes("?") ? "&" : "?"}fromLearner=1`;

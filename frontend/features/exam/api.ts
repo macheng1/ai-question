@@ -1,5 +1,11 @@
 import { confirmLearner } from "@/features/auth/learner-session";
 import { apiClient } from "@/lib/api/client";
+
+function trainingContext(): number | undefined {
+  const value = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("trainingId");
+  return value && /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : undefined;
+}
+
 export function startPublicExam(
   id: string,
   data: { name: string; phone: string },
@@ -19,7 +25,7 @@ export function startPublicExam(
     passScore?: number;
     passed?: boolean;
     answers: Array<{ question_id: number; answer_text: string }>;
-  }>(`/public/exams/${id}/start`, data);
+  }>(`/public/exams/${id}/start`, { ...data, trainingId: trainingContext() });
 }
 export async function checkPublicExamEligibility(
   id: string,
@@ -36,7 +42,7 @@ export async function checkPublicExamEligibility(
     canStart: boolean;
     pendingReview?: boolean;
     pendingAttemptId?: number;
-  }>(`/public/exams/${id}/eligibility`);
+  }>(`/public/exams/${id}/eligibility`, { trainingId: trainingContext() });
 }
 export function getPublicExamProgress(id: string) {
   return apiClient.get<{

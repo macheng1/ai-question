@@ -19,6 +19,7 @@ export type ExamPaper = {
   startAt?: string;
   endAt?: string;
   taskStatus?: string;
+  trainingId?: number | null;
   trainingStartAt?: string;
   trainingEndAt?: string;
   questionCount?: number;

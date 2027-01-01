@@ -56,7 +56,7 @@ export function HrCallbackFailures({ employees, disabled }: { employees: Options
     });
   }
 
-  return <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6" aria-label="HR培训结果回传">
+  return <section id="hr-callbacks" className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6" aria-label="HR培训结果回传">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div><h2 className="text-lg font-semibold">HR 培训结果回传</h2></div>
       <Button loading={loading} disabled={retrying !== undefined} onClick={() => void load()}>刷新</Button>

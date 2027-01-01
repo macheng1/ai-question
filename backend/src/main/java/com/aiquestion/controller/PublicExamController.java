@@ -39,8 +39,9 @@ PublicExamController {
 
     @Operation(summary = "检查考生是否可以开始或重做考试")
     @GetMapping("/{id}/eligibility")
-    public ApiResponse<Map<String, Object>> eligibility(@PathVariable Long id, @RequestAttribute(LearnerAccess.PROFILE) Profile learner) {
-        return service.eligibility(id, learner.userId());
+    public ApiResponse<Map<String, Object>> eligibility(@PathVariable Long id, @RequestAttribute(LearnerAccess.PROFILE) Profile learner,
+            @RequestParam(required = false) Long trainingId) {
+        return service.eligibility(id, learner.userId(), trainingId);
     }
 
     @Operation(summary = "查询考生进行中的考试")
@@ -73,7 +74,8 @@ PublicExamController {
         return service.result(attemptId);
     }
 
-    public record CandidateCommand(String name, String phone) {
+    public record CandidateCommand(String name, String phone, Long trainingId) {
+        public CandidateCommand(String name, String phone) { this(name, phone, null); }
     }
 
     public record AnswerCommand(String answer) {

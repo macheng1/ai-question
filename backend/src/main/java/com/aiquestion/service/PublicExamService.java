@@ -79,6 +79,7 @@ public class PublicExamService {
     public ApiResponse<Map<String, Object>> start(Long id, long employeeId, CandidateCommand command) {
         assessmentRosterService.shareTask(id);
         Map<String, Object> task = task(id);
+        requireCurrentTraining(task, command.trainingId());
         ensureTaskOpen(task);
         com.aiquestion.service.CandidateLearningService.validate(command.name(), command.phone());
         String phone = command.phone().trim();
@@ -157,7 +158,12 @@ public class PublicExamService {
     }
 
     public ApiResponse<Map<String, Object>> eligibility(Long id, long employeeId) {
+        return eligibility(id, employeeId, null);
+    }
+
+    public ApiResponse<Map<String, Object>> eligibility(Long id, long employeeId, Long trainingId) {
         Map<String, Object> task = task(id);
+        requireCurrentTraining(task, trainingId);
         assessmentRosterService.requireEligible(id, employeeId);
         int configuredMaxAttempts = maxAttempts(task);
         List<Map<String, Object>> participants = persistence.findLatestParticipant(id, employeeId);
@@ -234,11 +240,21 @@ public class PublicExamService {
 
     /** Called by training management while holding the task lock in the same transaction. */
     public void finishOpenTaskAttempts(long taskId) {
-        for (long attemptId : persistence.findOpenTaskAttempts(taskId)) {
+        finishOpenTaskAttempts(persistence.findOpenTaskAttempts(taskId));
+    }
+
+    /** Caller has already locked the task and selected the open attempts to settle. */
+    void finishOpenTaskAttempts(List<Long> attempts) {
+        for (long attemptId : attempts) {
             var attempt = com.aiquestion.repository.RepositoryRows.one(persistence.lockAttempt(attemptId));
             if ("IN_PROGRESS".equals(attempt.get("status")))
                 gradeAttempt(attemptId, com.aiquestion.repository.RepositoryRows.one(persistence.findAttemptForSubmission(attemptId)));
         }
+    }
+
+    private static void requireCurrentTraining(Map<String, Object> task, Long trainingId) {
+        if (trainingId != null && !trainingId.equals(com.aiquestion.repository.RepositoryRows.nullableLong(task.get("trainingId"))))
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "此培训考试入口已失效，请从当前培训重新进入");
     }
 
     private ApiResponse<Map<String, Object>> gradeAttempt(long attemptId, Map<String, Object> attempt) {

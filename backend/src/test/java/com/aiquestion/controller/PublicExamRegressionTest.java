@@ -91,6 +91,15 @@ class PublicExamRegressionTest {
         assertEquals("请先完成全部培训材料学习", error.getMessage());
         verify(repository, never()).insertAttemptFromTask(any(), any(), anyInt(), any(), any());
     }
+
+    @Test void previousTrainingEntryCannotStartTheTransferredExam() {
+        when(repository.findTaskDetails(1L)).thenReturn(List.of(Map.of("trainingId", 11L)));
+        var error = assertThrows(BusinessException.class, () -> service.start(1L, 7L,
+                new PublicExamController.CandidateCommand("Alice", "13800000000", 4L)));
+        assertEquals("此培训考试入口已失效，请从当前培训重新进入", error.getMessage());
+        assertThrows(BusinessException.class, () -> service.eligibility(1L, 7L, 4L));
+        verify(repository, never()).insertParticipant(any(), anyLong(), anyString(), anyString(), any());
+    }
     @Test void randomSnapshotCanShuffleMultipleAvailableQuestions() {
         when(repository.findEnabledQuestionIds(3L, "SINGLE")).thenReturn(List.of(Map.of("id", 11L), Map.of("id", 12L)));
         Integer next = assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(service, "snapshotType",

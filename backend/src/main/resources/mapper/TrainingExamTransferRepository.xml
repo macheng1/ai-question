@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.aiquestion.repository.TrainingExamTransferRepository">
+  <select id="exam" resultType="map">
+    SELECT id,name,paper_id,status,training_managed,allow_retake,max_attempts,
+           CAST(UNIX_TIMESTAMP(start_at)*1000 AS SIGNED) start_ms,CAST(UNIX_TIMESTAMP(end_at)*1000 AS SIGNED) end_ms
+    FROM assessment_task WHERE id=#{task} AND created_by=#{owner}
+  </select>
+  <select id="attempts" resultType="map">
+    SELECT a.id,a.status,p.employee_id,p.candidate_name,
+           CAST(UNIX_TIMESTAMP(a.started_at)*1000 AS SIGNED) started_ms,
+           (a.status='IN_PROGRESS' AND (t.status IN ('ENDED','DISABLED') OR t.end_at&lt;=CURRENT_TIMESTAMP(3)
+             OR DATE_ADD(a.started_at, INTERVAL t.duration_minutes MINUTE)&lt;=CURRENT_TIMESTAMP(3)
+             OR tr.end_at&lt;=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 8 HOUR))) expired
+    FROM assessment_attempt a
+    JOIN assessment_participant p ON p.id=a.participant_id AND p.task_id=a.task_id
+    JOIN assessment_task t ON t.id=a.task_id
+    JOIN training tr ON tr.id=#{source} AND tr.assessment_id=t.id
+    WHERE a.task_id=#{task} ORDER BY a.id
+  </select>
+  <select id="targetEmployees" resultType="long">
+    SELECT employee_id FROM training_audience WHERE training_id=#{target} ORDER BY employee_id
+  </select>
+  <sql id="hasHistory">
+    EXISTS (SELECT 1 FROM assessment_participant p JOIN assessment_attempt a ON a.participant_id=p.id AND a.task_id=p.task_id
+            WHERE p.task_id=#{task} AND p.employee_id=e.id)
+  </sql>
+  <select id="historicalEmployees" resultType="long">
+    SELECT DISTINCT e.id FROM assessment_participant p JOIN assessment_attempt a ON a.participant_id=p.id AND a.task_id=p.task_id
+    JOIN organization_employee e ON e.id=p.employee_id AND e.created_by=#{owner}
+    WHERE p.task_id=#{task} ORDER BY e.id
+  </select>
+  <select id="sessions" resultType="map">
+    SELECT id,employee_id,task_id,training_id FROM candidate_learning_session
+    WHERE task_id=#{task} OR training_id IN (#{source},#{target}) ORDER BY id
+  </select>
+  <select id="callbacks" resultType="map">
+    SELECT c.id,c.employee_id,c.request_id,c.status,c.result FROM pre_onboarding_callback_task c
+    JOIN organization_employee e ON e.id=c.employee_id AND e.created_by=c.enterprise_id
+    WHERE c.enterprise_id=#{owner} AND (
+      EXISTS (SELECT 1 FROM training_audience r WHERE r.employee_id=e.id AND r.training_id IN (#{source},#{target}))
+      OR <include refid="hasHistory"/>) ORDER BY c.id <if test="lock">FOR UPDATE</if>
+  </select>
+  <select id="paperConflicts" resultType="long">
+    SELECT e.id FROM organization_employee e
+    LEFT JOIN learner_paper_binding b ON b.owner_id=e.created_by AND b.employee_id=e.id AND b.paper_id=#{paper}
+    WHERE e.created_by=#{owner}
+      AND (EXISTS (SELECT 1 FROM training_audience r WHERE r.training_id=#{target} AND r.employee_id=e.id) OR <include refid="hasHistory"/>)
+      AND (JSON_LENGTH(b.training_ids) &gt; JSON_CONTAINS(b.training_ids,CAST(#{source} AS JSON)) + JSON_CONTAINS(b.training_ids,CAST(#{target} AS JSON))
+        OR EXISTS (SELECT 1 FROM assessment_participant p JOIN assessment_attempt a ON a.participant_id=p.id AND a.task_id=p.task_id
+                  JOIN assessment_task t ON t.id=p.task_id AND t.paper_id=#{paper} AND t.created_by=#{owner}
+                  WHERE p.employee_id=e.id AND p.task_id&lt;&gt;#{task} AND a.status IN ('SUBMITTED','PENDING_REVIEW')))
+    ORDER BY e.id
+  </select>
+  <update id="detach">
+    UPDATE training SET assessment_id=NULL,copied_assessment_id=NULL,purpose='STANDALONE',version=version+1
+    WHERE id=#{source} AND created_by=#{owner} AND assessment_id=#{task}
+  </update>
+  <update id="attach">
+    UPDATE training SET assessment_id=#{task},copied_assessment_id=#{copied},purpose='EXAM',version=version+1
+    WHERE id=#{target} AND created_by=#{owner} AND assessment_id IS NULL
+  </update>
+  <update id="schedule">
+    UPDATE assessment_task SET start_at=FROM_UNIXTIME(#{start}/1000.0),end_at=FROM_UNIXTIME(#{end}/1000.0),
+        status=#{status},candidate_scope='TRAINING',updated_at=CURRENT_TIMESTAMP(3)
+    WHERE id=#{task} AND created_by=#{owner}
+  </update>
+  <update id="keepSourceSessions">
+    UPDATE candidate_learning_session SET task_id=NULL,training_id=#{source} WHERE task_id=#{task}
+  </update>
+  <update id="linkTargetSessions">
+    UPDATE candidate_learning_session SET task_id=#{task},training_id=NULL WHERE training_id=#{target}
+  </update>
+  <insert id="addHistoricalAudience">
+    INSERT INTO training_audience(training_id,employee_id,candidate_name,phone,department_id,department_name)
+    SELECT #{target},e.id,e.name,e.phone,COALESCE(old.department_id,e.department_id,0),COALESCE(old.department_name,d.name,'')
+    FROM organization_employee e
+    LEFT JOIN organization_department d ON d.id=e.department_id AND d.created_by=e.created_by
+    LEFT JOIN training_audience old ON old.training_id=#{source} AND old.employee_id=e.id
+    LEFT JOIN training_audience dest ON dest.training_id=#{target} AND dest.employee_id=e.id
+    WHERE e.created_by=#{owner} AND dest.employee_id IS NULL AND <include refid="hasHistory"/>
+  </insert>
+  <insert id="syncUserScope">
+    INSERT INTO training_scope_target(training_id,target_id)
+    SELECT r.training_id,r.employee_id FROM training_audience r JOIN training t ON t.id=r.training_id AND t.audience_type='USERS'
+    WHERE r.training_id=#{target}
+    ON DUPLICATE KEY UPDATE target_id=training_scope_target.target_id
+  </insert>
+  <insert id="bindLegacyAudience">
+    INSERT INTO learner_paper_binding(owner_id,employee_id,paper_id,training_ids)
+    SELECT #{owner},employee_id,#{paper},JSON_ARRAY(#{target}) FROM training_audience WHERE training_id=#{target}
+    ON DUPLICATE KEY UPDATE training_ids=IF(JSON_CONTAINS(training_ids,CAST(#{target} AS JSON)),training_ids,
+      JSON_ARRAY_APPEND(training_ids,'$',#{target}))
+  </insert>
+  <select id="lockOperation" resultType="map">
+    SELECT request_json,impact_json,result_json,expires_at FROM training_correction
+    WHERE id=#{id} AND owner_id=#{owner} AND kind='EXAM_MOVE' FOR UPDATE
+  </select>
+  <select id="history" resultType="string">
+    SELECT result_json FROM training_correction WHERE owner_id=#{owner} AND kind='EXAM_MOVE' AND applied_at IS NOT NULL
+    ORDER BY applied_at DESC,id DESC LIMIT 20
+  </select>
+</mapper>

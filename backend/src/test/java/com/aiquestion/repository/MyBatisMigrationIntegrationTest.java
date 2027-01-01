@@ -55,6 +55,7 @@ class MyBatisMigrationIntegrationTest {
   @Autowired DataSource dataSource;
   @Autowired JwtTokenService tokens;
   @Autowired TrainingService trainings;
+  @Autowired TrainingExamTransferService examTransfers;
   @Autowired TrainingVideoCorrection videoCorrections;
   @Autowired PreparedVideoRepository preparedRepo;
   @Autowired PreparedTrainingVideos preparedVideos;
@@ -3069,6 +3070,63 @@ class MyBatisMigrationIntegrationTest {
   private long createExam() {
     long paper = insert("INSERT INTO test_paper(name,created_by) VALUES('映射试卷',?)", owner);
     return insert("INSERT INTO assessment_task(name,paper_id,start_at,end_at,status,created_by) VALUES('映射考试',?,DATE_SUB(CURRENT_TIMESTAMP(3),INTERVAL 1 DAY),DATE_ADD(CURRENT_TIMESTAMP(3),INTERVAL 7 DAY),'STARTED',?)", paper, owner);
+  }
+
+  @Test void examTransferPreservesHistoryAndLetsNewTargetLearnerStart() throws Exception {
+    long exam = createExam();
+    examQuestion(exam);
+    long source = createTraining(exam, false);
+    String newPhone = createConcurrentExamEmployee();
+    long newcomer = jdbc.queryForObject("SELECT id FROM organization_employee WHERE created_by=? AND phone=?", Long.class, owner, newPhone);
+    var command = trainingCommand(null, false);
+    command.put("audience", Map.of("type", "USERS", "ids", List.of(newcomer)));
+    long target = request(post("/management/trainings").header("Authorization", authorization), command).path("id").asLong();
+    var sourceToken = learning.learning(exam, "测试学员", phone).get("token");
+    var targetToken = learning.learning(-target, "另一学员", newPhone).get("token");
+    long attempt = hrAttempt(exam, "SUBMITTED", true);
+    jdbc.update("UPDATE assessment_task SET status='DISABLED' WHERE id=?", exam);
+    var original = jdbc.queryForMap("SELECT * FROM assessment_attempt WHERE id=?", attempt);
+
+    var preview = examTransfers.preview(owner, new TrainingExamTransferService.Selection(source, target));
+    assertNotNull(preview.id(), () -> preview.impact().blockers().toString());
+    var applied = examTransfers.execute(owner, preview.id(), preview.confirmation());
+
+    assertEquals(applied, examTransfers.execute(owner, preview.id(), preview.confirmation()));
+    assertNull(jdbc.queryForObject("SELECT assessment_id FROM training WHERE id=?", Long.class, source));
+    assertEquals(exam, jdbc.queryForObject("SELECT assessment_id FROM training WHERE id=?", Long.class, target));
+    assertEquals(original, jdbc.queryForMap("SELECT * FROM assessment_attempt WHERE id=?", attempt));
+    assertEquals(List.of(employee, newcomer), jdbc.queryForList("SELECT employee_id FROM training_audience WHERE training_id=? ORDER BY employee_id", Long.class, target));
+    assertEquals(sourceToken, learning.learning(-source, "测试学员", phone).get("token"));
+    assertEquals(targetToken, learning.learning(exam, "另一学员", newPhone).get("token"));
+    assertThrows(BusinessException.class, () -> publicExams.start(exam, newcomer,
+        new com.aiquestion.controller.PublicExamController.CandidateCommand("另一学员", newPhone, source)));
+    assertNotEquals(attempt, publicExams.start(exam, newcomer,
+        new com.aiquestion.controller.PublicExamController.CandidateCommand("另一学员", newPhone, target)).data().get("attemptId"));
+    assertEquals(applied, examTransfers.history(owner).get(0));
+  }
+
+  @Test void examTransferBlocksQueuedHrTaskAndSettlesOnlyExpiredAttempt() throws Exception {
+    long exam = createExam();
+    examQuestion(exam);
+    long source = createTraining(exam, false);
+    long target = createTraining(null, false);
+    long expired = hrAttempt(exam, "IN_PROGRESS", false);
+    long live = hrAttempt(exam, "IN_PROGRESS", false);
+    jdbc.update("UPDATE assessment_attempt SET started_at=DATE_SUB(CURRENT_TIMESTAMP(3),INTERVAL 2 DAY) WHERE id=?", expired);
+    long task = insert("INSERT INTO pre_onboarding_callback_task(enterprise_id,employee_id,batch_code,request_id,result,payload_json) " +
+        "VALUES(?,?,'MOVE','exam-transfer-blocker','FAIL','{}')", owner, employee);
+    var selection = new TrainingExamTransferService.Selection(source, target);
+
+    var blocked = examTransfers.preview(owner, selection);
+    assertNull(blocked.id());
+    assertEquals(2, blocked.impact().activeAttempts());
+    assertEquals(1, blocked.impact().expiredAttempts());
+    assertEquals(List.of(new TrainingExamTransferService.CallbackBlocker(task, employee, "PENDING")), blocked.impact().blockingCallbacks());
+
+    assertEquals(1, examTransfers.settleExpiredAttempts(owner, source, exam));
+    assertEquals("SUBMITTED", jdbc.queryForObject("SELECT status FROM assessment_attempt WHERE id=?", String.class, expired));
+    assertEquals("IN_PROGRESS", jdbc.queryForObject("SELECT status FROM assessment_attempt WHERE id=?", String.class, live));
+    assertEquals("PENDING", jdbc.queryForObject("SELECT status FROM pre_onboarding_callback_task WHERE id=?", String.class, task));
   }
 
   @Test void previewsRenderOnceAndReadStoredPagesWithOwnershipChecks() throws Exception {

@@ -10,6 +10,7 @@ import { EffectiveDateBackfill } from "./EffectiveDateBackfill";
 import { LearningRecovery } from "./LearningRecovery";
 import { TrainingCorrections } from "./TrainingCorrections";
 import { HrCallbackFailures } from "./HrCallbackFailures";
+import { TrainingExamTransfer } from "./TrainingExamTransfer";
 import { MaintenanceFilters, FilterSummary } from "./MaintenanceFilters";
 
 const labels: Record<CleanupKind, string> = {
@@ -111,6 +112,8 @@ export function MaintenancePage() {
           <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-sm text-slate-500">当前企业</p><h2 className="mt-1 text-xl font-semibold">{options.account.unit_name || options.account.name}</h2></div><div className="text-sm leading-6 text-slate-600"><p>保留管理员：{options.account.name} · {options.account.phone}</p><p>账号及现有密码保持不变</p></div></div>
         </section>
         <TrainingCorrections options={options} recovery={recovery} />
+        <TrainingExamTransfer trainings={options.trainings} employees={options.employees} now={now} disabled={!!busy || loading || !!loadError}
+          onTransferred={() => { invalidate(); void load(); }} />
         <EmployeeRestore disabled={!!busy} onRestored={() => { invalidate(); void load(); }} />
         <HrCallbackFailures employees={options.employees} disabled={!!busy || loading || !!loadError} />
         <div className="grid gap-6 lg:grid-cols-[1fr_1.25fr]">

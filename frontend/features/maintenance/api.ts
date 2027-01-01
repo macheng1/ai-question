@@ -7,7 +7,7 @@ export type Target = { id: number; name: string; phone: string | null };
 export type Account = { id: number; name: string; phone: string; unit_name: string | null };
 export type Options = {
   account: Account;
-  trainings: { id: number; name: string }[];
+  trainings: { id: number; name: string; assessment_id?: number | null }[];
   departments: { id: number; name: string }[];
   employees: { id: number; name: string; phone: string; department_id: number; status: string; data_source?: string }[];
 };
@@ -69,9 +69,29 @@ export type EffectiveDatePreview = {
   id: string | null; expiresAt: number; rows: EffectiveDateRow[]; ready: number; skipped: number;
 };
 export type EffectiveDateResult = { updated: number; skipped: number };
+export type ExamTransferImpact = {
+  sourceId: number; sourceName: string; targetId: number; targetName: string; examId: number; examName: string;
+  startAt: string | null; endAt: string | null; attempts: number; activeAttempts: number; pendingReview: number;
+  historicalEmployees: number; addedEmployees: number; existingTargetEmployees: number; unlinkedAttempts: number;
+  sourceSessions: number; targetSessions: number; queuedCallbacks: number; sentCallbacks: number; failedCallbacks: number;
+  addedEmployeeIds: number[]; targetEmployeeIds: number[];
+  expiredAttempts?: number;
+  blockingAttempts?: { attemptId: number; employeeId: number | null; name: string | null; startedAt: number; expired: boolean }[];
+  blockingCallbacks?: { taskId: number; employeeId: number; status: "PENDING" | "PROCESSING" }[];
+  blockers: string[];
+};
+export type ExamTransferPreview = { id: string | null; expiresAt: number; confirmation: string; impact: ExamTransferImpact };
+export type ExamTransferResult = { id: string; appliedAt: number; impact: ExamTransferImpact };
 const base = "/management/maintenance";
 const recoveryPath = (training: number) => `${base}/trainings/${training}/learning-recovery`;
 export const maintenanceApi = {
+  previewExamTransfer: (sourceId: number, targetId: number) =>
+    apiClient.post<ExamTransferPreview>(`${base}/exam-transfers/preview`, { sourceId, targetId }, { timeout: 90000 }),
+  executeExamTransfer: (id: string, confirmation: string) =>
+    apiClient.post<ExamTransferResult>(`${base}/exam-transfers/${encodeURIComponent(id)}/execute`, { confirmation }, { timeout: 90000 }),
+  settleExpiredTransferAttempts: (sourceId: number, examId: number) =>
+    apiClient.post<number>(`${base}/exam-transfers/settle-expired`, { sourceId, examId }, { timeout: 90000 }),
+  examTransferHistory: () => apiClient.get<ExamTransferResult[]>(`${base}/exam-transfers`),
   previewEffectiveDates: (entries: EffectiveDateInput[]) =>
     apiClient.post<EffectiveDatePreview>(`${base}/effective-dates/preview`, { entries }),
   executeEffectiveDates: (id: string) =>
